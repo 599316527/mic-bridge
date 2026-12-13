@@ -76,6 +76,10 @@ static void primary_action(sticks3_menu_t *menu, const sticks3_audio_view_t *aud
             menu->volume = (menu->volume + 1) % 3;
             sticks3_speaker_set(menu->speaker, menu->volume);
             break;
+        case STICKS3_ROOT_MIC_VOLUME:
+            menu->mic_volume = (menu->mic_volume + 1) % STICKS3_MIC_VOLUME_COUNT;
+            audio_stream_sticks3_set_mic_volume(menu->mic_volume);
+            break;
         case STICKS3_ROOT_SHAKE: menu->shake_enabled = !menu->shake_enabled; break;
         case STICKS3_ROOT_TRACKS: show_page(menu, STICKS3_MENU_TRACKS, 0, now); break;
         case STICKS3_ROOT_SCREEN_TIMEOUT:

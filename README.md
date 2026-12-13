@@ -245,7 +245,9 @@ Tap the side button (**KEY2**) once for the next track or hold it for 600 ms to
 open the menu. In the menu, a single side-button press moves the selection, a
 long press goes back, and **KEY1** confirms. The menu keeps playback running. Use
 **扬声器同步输出** to monitor the microphone feed through the built-in speaker,
-and **扬声器音量** to set its volume. Turn on **摇一摇开关扬声器** to toggle
+and **扬声器音量** to set its volume. **麦克风输出音量** sets the USB microphone
+output for streaming and offline playback to 25%, 50%, 75%, or 100%. It starts at
+100% each time the device boots. Turn on **摇一摇开关扬声器** to toggle
 the speaker by shaking the device back and forth two to three times. **电量** shows the estimated battery level.
 **自动关机** powers off the board after the selected interval on battery without
 button activity. **方向锁定** holds the current orientation. In offline mode,

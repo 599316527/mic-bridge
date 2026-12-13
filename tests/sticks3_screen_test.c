@@ -231,6 +231,50 @@ int main(void)
     assert(menu_value_pixels(STICKS3_ROOT_SHAKE, 0x5eeb) > 0);
     assert(menu_value_pixels(STICKS3_ROOT_SCREEN_TIMEOUT, 0xf986) > 0);
 
+    const struct { unsigned item, icon_x; bool saved; } setting_icons[] = {
+        {STICKS3_ROOT_VOLUME, 106, false}, {STICKS3_ROOT_MIC_VOLUME, 138, false},
+        {STICKS3_ROOT_SHAKE, 154, true}, {STICKS3_ROOT_SCREEN_TIMEOUT, 90, true},
+        {STICKS3_ROOT_SHUTDOWN, 90, true}, {STICKS3_ROOT_ORIENTATION, 90, false},
+        {STICKS3_ROOT_WAVEFORM, 122, false},
+    };
+    sticks3_audio_view_t menu_view = view;
+    sticks3_menu_t setting = {.page = STICKS3_MENU_ROOT};
+    for (unsigned mode = 0; mode < 2; mode++) {
+        menu_view.offline_mode = mode == 1;
+        for (unsigned i = 0; i < sizeof(setting_icons) / sizeof(setting_icons[0]); i++) {
+            const unsigned item = setting_icons[i].item;
+            setting.selected = item - (!menu_view.offline_mode && item >= STICKS3_ROOT_TRACKS);
+            sticks3_screen_overlay(pixels, font, &menu_view, &setting, 0);
+            const unsigned row = setting.selected < 7 ? setting.selected : 6;
+            unsigned ink = 0;
+            for (unsigned y = row * 19 + 3; y < row * 19 + 15; y++) {
+                for (unsigned x = setting_icons[i].icon_x; x < setting_icons[i].icon_x + 12; x++) {
+                    ink += pixel(x, y) == 0xffff;
+                }
+            }
+            assert(setting_icons[i].saved ? ink > 30 : ink == 0);
+        }
+    }
+
+    sticks3_menu_t mic = {.page = STICKS3_MENU_ROOT, .selected = STICKS3_ROOT_MIC_VOLUME};
+    const char *const mic_values[] = {"100%", "25%", "50%", "75%"};
+    for (unsigned i = 0; i < STICKS3_MIC_VOLUME_COUNT; i++) {
+        sticks3_audio_view_t mic_value = {.offline_mode = true};
+        strcpy(mic_value.offline.name, mic_values[i]);
+        sticks3_screen_draw(&screen, pixels, font, &mic_value, 0);
+        memcpy(origin, pixels, sizeof(origin));
+        mic.mic_volume = i;
+        sticks3_screen_overlay(pixels, font, &view, &mic, 0);
+        const unsigned mic_y = STICKS3_ROOT_MIC_VOLUME * 19;
+        const unsigned width = strlen(mic_values[i]) * 8;
+        for (unsigned y = 1; y <= 16; y++) {
+            for (unsigned x = 0; x < width; x++) {
+                assert((pixel(STICKS3_WIDTH - width + x, mic_y + y) == 0xffff) ==
+                       (origin[y * STICKS3_WIDTH + x] != 0));
+            }
+        }
+    }
+
     about.selected = STICKS3_ROOT_ABOUT;
     sticks3_screen_overlay(pixels, font, &view, &about, 0);
     const unsigned about_y = 6 * 19;
@@ -272,10 +316,12 @@ int main(void)
     const sticks3_audio_view_t battery_value = {.offline_mode = true, .offline = {.name = "72%"}};
     sticks3_screen_draw(&screen, pixels, font, &battery_value, 0);
     memcpy(origin, pixels, sizeof(origin));
-    sticks3_screen_overlay(pixels, font, &view, &timeout, 0);
+    sticks3_menu_t battery = timeout;
+    battery.selected = STICKS3_ROOT_BATTERY;
+    sticks3_screen_overlay(pixels, font, &view, &battery, 0);
     for (unsigned y = 1; y <= 16; y++) {
         for (unsigned x = 0; x < 24; x++) {
-            assert((pixel(STICKS3_WIDTH - 24 + x, STICKS3_ROOT_BATTERY * 19 + y) != menu_background) ==
+            assert((pixel(STICKS3_WIDTH - 24 + x, 6 * 19 + y) != selected_background) ==
                    (origin[y * STICKS3_WIDTH + x] != 0));
         }
     }

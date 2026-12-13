@@ -42,6 +42,12 @@ static unsigned waveform_head;
 static unsigned waveform_ticks;
 static sticks3_waveform_point_t wave_bucket;
 static audio_source_t waveform_source;
+static atomic_uint mic_volume = STICKS3_MIC_VOLUME_100;
+
+void audio_stream_sticks3_set_mic_volume(sticks3_mic_volume_t volume)
+{
+    atomic_store(&mic_volume, volume);
+}
 
 static void clear_waveform(void)
 {
@@ -449,6 +455,16 @@ void audio_stream_usb_read(uint8_t *output, size_t size)
         usb_packet_count--;
     }
     portEXIT_CRITICAL(&usb_queue_mux);
+#if CONFIG_MICBRIDGE_STICKS3
+    const int32_t volume_quarters = atomic_load(&mic_volume);
+    if (volume_quarters == STICKS3_MIC_VOLUME_100) return;
+    for (size_t i = 0; i < size; i += 2) {
+        const int16_t sample = (int16_t)(output[i] | ((uint16_t)output[i + 1] << 8));
+        const uint16_t scaled = (int32_t)sample * volume_quarters / 4;
+        output[i] = (uint8_t)scaled;
+        output[i + 1] = (uint8_t)(scaled >> 8);
+    }
+#endif
 }
 
 void audio_stream_release(audio_source_t source)

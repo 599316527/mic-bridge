@@ -243,6 +243,7 @@ enum { MENU_ICON_SIZE = 12 };
 static const uint16_t menu_icons[STICKS3_ROOT_COUNT][MENU_ICON_SIZE] = {
     [STICKS3_ROOT_SPEAKER] = {0x030, 0x070, 0x0f4, 0x7f2, 0x7f1, 0x7f1, 0x7f1, 0x7f2, 0x0f4, 0x070, 0x030},
     [STICKS3_ROOT_VOLUME] = {0x110, 0x112, 0x392, 0x397, 0x117, 0x13a, 0x13a, 0x112, 0x112, 0x112},
+    [STICKS3_ROOT_MIC_VOLUME] = {0x0f0, 0x0f0, 0x0f0, 0x0f0, 0x2f4, 0x2f4, 0x204, 0x108, 0x0f0, 0x060, 0x060, 0x0f0},
     [STICKS3_ROOT_SHAKE] = {0x000, 0x27a, 0x285, 0x4b5, 0x4a5, 0x8a4, 0x894, 0x485, 0x4b5, 0x285, 0x27a},
     [STICKS3_ROOT_TRACKS] = {0x01e, 0x012, 0x792, 0x012, 0x792, 0x012, 0x7b6, 0x036},
     [STICKS3_ROOT_SCREEN_TIMEOUT] = {0x000, 0x7fe, 0x402, 0x422, 0x442, 0x472, 0x402, 0x7fe, 0x060, 0x0f0},
@@ -254,11 +255,15 @@ static const uint16_t menu_icons[STICKS3_ROOT_COUNT][MENU_ICON_SIZE] = {
     [STICKS3_ROOT_HELP] = {0x0f0, 0x30c, 0x462, 0x492, 0x811, 0x821, 0x841, 0x801, 0x442, 0x402, 0x30c, 0x0f0},
     [STICKS3_ROOT_ABOUT] = {0x0f0, 0x30c, 0x462, 0x402, 0x861, 0x821, 0x821, 0x821, 0x472, 0x402, 0x30c, 0x0f0},
 };
+static const uint16_t save_icon[MENU_ICON_SIZE] = {
+    0x000, 0x7f8, 0x514, 0x512, 0x5f2, 0x402, 0x5fa, 0x50a, 0x50a, 0x50a, 0x7fe,
+};
 
-static void draw_menu_icon(uint16_t *pixels, unsigned icon, unsigned x, unsigned y, uint16_t color)
+static void draw_menu_icon(uint16_t *pixels, const uint16_t icon[MENU_ICON_SIZE],
+                           unsigned x, unsigned y, uint16_t color)
 {
     for (unsigned row = 0; row < MENU_ICON_SIZE; row++) {
-        const uint16_t dots = menu_icons[icon][row];
+        const uint16_t dots = icon[row];
         for (unsigned col = 0; col < MENU_ICON_SIZE; col++) {
             if (dots & (1u << (MENU_ICON_SIZE - 1 - col))) pixels[(y + row) * STICKS3_WIDTH + x + col] = color;
         }
@@ -354,11 +359,12 @@ void sticks3_screen_overlay(uint16_t *pixels, const uint8_t *font, const sticks3
     const uint32_t elapsed = now_ms - menu->selected_at;
     switch (menu->page) {
     case STICKS3_MENU_ROOT: {
-        enum { ROW_HEIGHT = FONT_HEIGHT + 3, VISIBLE_ROWS = STICKS3_HEIGHT / ROW_HEIGHT };
+        enum { ROW_HEIGHT = FONT_HEIGHT + 3, VISIBLE_ROWS = STICKS3_HEIGHT / ROW_HEIGHT, LABEL_X = 22 };
         const unsigned rows = STICKS3_ROOT_COUNT - !audio->offline_mode;
         const unsigned first = menu->selected < VISIBLE_ROWS ? 0 : menu->selected - VISIBLE_ROWS + 1;
         const char *const labels[STICKS3_ROOT_COUNT] = {
             [STICKS3_ROOT_SPEAKER] = "扬声器同步输出", [STICKS3_ROOT_VOLUME] = "扬声器音量",
+            [STICKS3_ROOT_MIC_VOLUME] = "麦克风输出音量",
             [STICKS3_ROOT_SHAKE] = "摇一摇开关扬声器",
             [STICKS3_ROOT_TRACKS] = "音频列表",
             [STICKS3_ROOT_SCREEN_TIMEOUT] = "自动熄屏", [STICKS3_ROOT_SHUTDOWN] = "自动关机",
@@ -368,6 +374,10 @@ void sticks3_screen_overlay(uint16_t *pixels, const uint8_t *font, const sticks3
             [STICKS3_ROOT_HELP] = "帮助", [STICKS3_ROOT_ABOUT] = "关于",
         };
         const char *const volumes[] = {"低", "中", "高"};
+        const char *const mic_volumes[STICKS3_MIC_VOLUME_COUNT] = {
+            [STICKS3_MIC_VOLUME_100] = "100%", [STICKS3_MIC_VOLUME_25] = "25%",
+            [STICKS3_MIC_VOLUME_50] = "50%", [STICKS3_MIC_VOLUME_75] = "75%",
+        };
         const char *const speeds[] = {"慢", "中等", "快"};
         const char *const timeouts[STICKS3_SCREEN_TIMEOUT_COUNT] = {
             [STICKS3_SCREEN_1_MINUTE] = "1分钟", [STICKS3_SCREEN_2_MINUTES] = "2分钟",
@@ -385,6 +395,7 @@ void sticks3_screen_overlay(uint16_t *pixels, const uint8_t *font, const sticks3
             const char *value = NULL;
             if (i == STICKS3_ROOT_SPEAKER) value = on_off[menu->speaker];
             if (i == STICKS3_ROOT_VOLUME) value = volumes[menu->volume];
+            if (i == STICKS3_ROOT_MIC_VOLUME) value = mic_volumes[menu->mic_volume];
             if (i == STICKS3_ROOT_SHAKE) value = on_off[menu->shake_enabled];
             if (i == STICKS3_ROOT_SCREEN_TIMEOUT) value = timeouts[menu->screen_timeout];
             if (i == STICKS3_ROOT_SHUTDOWN) value = shutdown_timeouts[menu->shutdown_timeout];
@@ -395,8 +406,11 @@ void sticks3_screen_overlay(uint16_t *pixels, const uint8_t *font, const sticks3
             const bool selected = row == menu->selected;
             const uint16_t color = selected ? TEXT : SECONDARY;
             if (selected) fill_rect(pixels, 0, y, STICKS3_WIDTH, ROW_HEIGHT, MENU_HIGHLIGHT);
-            draw_menu_icon(pixels, i, 4, y + 3, color);
-            text_width_or_draw(pixels, font, labels[i], 22, y + 1, 1, color);
+            draw_menu_icon(pixels, menu_icons[i], 4, y + 3, color);
+            const unsigned label_width = text_width_or_draw(pixels, font, labels[i], LABEL_X, y + 1, 1, color);
+            if (i == STICKS3_ROOT_SHAKE || i == STICKS3_ROOT_SCREEN_TIMEOUT || i == STICKS3_ROOT_SHUTDOWN) {
+                draw_menu_icon(pixels, save_icon, LABEL_X + label_width + 4, y + 3, color);
+            }
             if (value) {
                 const int width = text_width_or_draw(NULL, font, value, 0, 0, 1, 0);
                 text_width_or_draw(pixels, font, value, STICKS3_WIDTH - width, y + 1, 1,

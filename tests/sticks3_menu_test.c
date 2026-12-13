@@ -13,12 +13,14 @@ static unsigned offline_toggles;
 static offline_status_t storage;
 static bool speaker_enabled;
 static unsigned speaker_volume;
+static sticks3_mic_volume_t mic_volume;
 
 audio_indicator_status_t audio_stream_indicator_status(void) { return status; }
 void audio_protocol_request_stream(audio_source_t source) { assert(source == AUDIO_SOURCE_USB); stream_requests++; }
 void audio_protocol_request_next_track(audio_source_t source) { (void)source; }
 bool audio_stream_sticks3_next_track(void) { return false; }
 bool audio_stream_sticks3_select_track(uint32_t index) { (void)index; return false; }
+void audio_stream_sticks3_set_mic_volume(sticks3_mic_volume_t volume) { mic_volume = volume; }
 void audio_stream_toggle_offline(void) { offline_toggles++; }
 void audio_stream_lock(void) {}
 void audio_stream_unlock(void) {}
@@ -186,5 +188,20 @@ int main(void)
     sticks3_menu_update(&gesture, &audio, STICKS3_SHAKE, 8000);
     assert(speaker_enabled && !strcmp(gesture.toast, "扬声器已开启"));
     assert(stream_requests == 4 && offline_toggles == 1);
-    puts("sticks3_menu: playback toasts, settings, speaker and shake controls, storage, waveform and About passed");
+
+    sticks3_menu_t mic = {.page = STICKS3_MENU_ROOT, .selected = STICKS3_ROOT_VOLUME, .volume = speaker_volume};
+    assert(mic.mic_volume == STICKS3_MIC_VOLUME_100);
+    sticks3_menu_update(&mic, &audio, STICKS3_SIDE_SINGLE, 8100);
+    assert(mic.selected == STICKS3_ROOT_MIC_VOLUME);
+    sticks3_menu_update(&mic, &audio, STICKS3_PRIMARY, 8200);
+    assert(mic.mic_volume == STICKS3_MIC_VOLUME_25 && mic_volume == mic.mic_volume);
+    sticks3_menu_update(&mic, &audio, STICKS3_PRIMARY, 8300);
+    assert(mic.mic_volume == STICKS3_MIC_VOLUME_50 && mic_volume == mic.mic_volume);
+    audio.offline_mode = true;
+    sticks3_menu_update(&mic, &audio, STICKS3_PRIMARY, 8400);
+    assert(mic.mic_volume == STICKS3_MIC_VOLUME_75 && mic_volume == mic.mic_volume);
+    sticks3_menu_update(&mic, &audio, STICKS3_PRIMARY, 8500);
+    assert(mic.mic_volume == STICKS3_MIC_VOLUME_100 && mic_volume == mic.mic_volume);
+    assert(mic.page == STICKS3_MENU_ROOT && speaker_enabled && speaker_volume == 2);
+    puts("sticks3_menu: playback toasts, microphone volume, settings, speaker and shake controls, storage, waveform and About passed");
 }

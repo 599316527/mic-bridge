@@ -62,9 +62,10 @@ function DeviceRow({ device, versions, busy, rateBusy, transferring }: {
           <p className="device-status"><DeviceStatus device={device} versions={versions} /></p>
         </div>
         {device.state === "offline" && (
-          <Button type="button" size="icon" variant="ghost" aria-label={messages.reconnect(device.name)}
+          <Button type="button" size={device.pairingRequest ? "sm" : "icon"} variant="ghost"
+            aria-label={device.pairingRequest ? messages.devicePairing.action : messages.reconnect(device.name)}
             title={messages.reconnect(device.name)} onClick={() => void player.reconnect(device.id)}>
-            <IconRefresh aria-hidden="true" />
+            {device.pairingRequest ? messages.devicePairing.action : <IconRefresh aria-hidden="true" />}
           </Button>
         )}
         <DeviceEditDialog device={device} busy={busy} rateBusy={rateBusy} />

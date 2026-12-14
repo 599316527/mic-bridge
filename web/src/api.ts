@@ -9,9 +9,11 @@ import { isDeviceSelectionCancelled, LocalizedError } from "./ui-error";
 import { chooseUsb, connectUsb, usbPayloadBytes } from "./usb";
 import { decodeStorage, offlineOpusFlag } from "./offline-transfer";
 import type { OfflineDevice } from "./offline-transfer";
+import { decodePairingConfig, encodePairingConfig, encodePairingRequest, forgetPairingCredential, PairingError,
+  readPairingCredential, savePairingCredential } from "./pairing";
 
 const service = "83b90001-0c40-4b33-ae46-8a7b612bed12";
-const uuid = (id: string): string => `83b9000${id}-0c40-4b33-ae46-8a7b612bed12`;
+const uuid = (id: string): string => `83b9${id.padStart(4, "0")}-0c40-4b33-ae46-8a7b612bed12`;
 const states = ["idle", "buffering", "armed", "playing", "done", "failed", "paused"] as const;
 export const audioStatusBytes = 40;
 export const sampleRates = [SAMPLE_RATE, 24000, 32000, 48000] as const;
@@ -81,6 +83,9 @@ type AudioLink = {
   readonly writePacket: (packet: Uint8Array<ArrayBuffer>) => Promise<void>;
   readonly readName: () => Promise<DataView | undefined>;
   readonly writeName: (value: Uint8Array<ArrayBuffer>) => Promise<void>;
+  readonly readPairingConfig: () => Promise<DataView | undefined>;
+  readonly writePairingConfig: (value: Uint8Array<ArrayBuffer>) => Promise<void>;
+  readonly pair?: ((code: string) => Promise<void>) | undefined;
   readonly supportsRestart: () => Promise<boolean>;
   readonly restart: () => Promise<void>;
 };
@@ -97,6 +102,8 @@ export type AudioConnection = AudioFormat & {
   readonly firmwareVersion: string | undefined;
   readonly deviceName: DeviceName | undefined;
   readonly rename: ((suffix: string) => Promise<DeviceName>) | undefined;
+  readonly pairingCode?: string | undefined;
+  readonly setPairingCode?: ((code: string) => Promise<string>) | undefined;
   readonly restart: (() => Promise<void>) | undefined;
   readonly offline?: OfflineDevice | undefined;
   readonly readAudio: () => Promise<AudioStatus>;
@@ -131,7 +138,7 @@ export async function chooseDevice(kind: ConnectionKind): Promise<ConnectionTarg
 }
 
 async function connectBluetooth(device: BluetoothDevice, onDisconnect: () => void,
-  verifyFirmware: (version: string | undefined) => void): Promise<AudioLink> {
+  verifyFirmware: (version: string | undefined) => void, pairingCode?: string): Promise<AudioLink> {
   const gatt = device.gatt;
   if (!gatt) throw new ProtocolError(messages.errors.noGatt);
   const close = async (): Promise<void> => {
@@ -148,6 +155,41 @@ async function connectBluetooth(device: BluetoothDevice, onDisconnect: () => voi
     const revision = await optionalCharacteristic("5");
     const firmwareVersion = revision && decodeFirmwareVersion(await revision.readValue());
     verifyFirmware(firmwareVersion);
+    const pairing = await optionalCharacteristic("f");
+    const pair = pairing ? async (code: string): Promise<void> => {
+      const credential = readPairingCredential(device.id) ?? crypto.getRandomValues(new Uint8Array(32));
+      try {
+        await pairing.writeValueWithResponse(encodePairingRequest(code, credential));
+      } catch (error) {
+        if (!gatt.connected || error instanceof PairingError) throw error;
+        throw new PairingError(messages.devicePairing.rejected, { cause: error });
+      }
+      savePairingCredential(device.id, credential);
+      await pairing.writeValueWithResponse(Uint8Array.of(2, ...credential));
+    } : undefined;
+    if (pairing) {
+      const requirement = await pairing.readValue();
+      if (requirement.byteLength !== 1 || requirement.getUint8(0) > 1) {
+        throw new ProtocolError(messages.errors.protocolVersion);
+      }
+      if (requirement.getUint8(0)) {
+        if (pairingCode !== undefined) {
+          await pair!(pairingCode);
+        } else {
+          const credential = readPairingCredential(device.id);
+          if (!credential) throw new PairingError(messages.devicePairing.required);
+          try {
+            await pairing.writeValueWithResponse(Uint8Array.of(2, ...credential));
+          } catch (error) {
+            if (!gatt.connected) throw error;
+            throw new PairingError(messages.devicePairing.expired, { cause: error });
+          }
+        }
+      }
+    } else if (pairingCode) {
+      throw new ProtocolError(messages.devicePairing.unavailable);
+    }
+    const pairingConfig = await optionalCharacteristic("10");
     const command = await remote.getCharacteristic(uuid("2"));
     const data = await remote.getCharacteristic(uuid("3"));
     const status = await remote.getCharacteristic(uuid("4"));
@@ -171,7 +213,7 @@ async function connectBluetooth(device: BluetoothDevice, onDisconnect: () => voi
     }
     device.addEventListener("gattserverdisconnected", onDisconnect, { once: true });
     return {
-      firmwareVersion, close, audioAck,
+      firmwareVersion, close, audioAck, pair,
       readStatus: () => status.readValue(),
       async readProfile() { return profile?.readValue(); },
       async readChannels() {
@@ -211,6 +253,16 @@ async function connectBluetooth(device: BluetoothDevice, onDisconnect: () => voi
         }
       },
       async readName() { return name?.readValue(); },
+      async readPairingConfig() { return pairingConfig?.readValue(); },
+      async writePairingConfig(value) {
+        if (!pairingConfig) throw new ProtocolError(messages.devicePairing.unavailable);
+        try {
+          await pairingConfig.writeValueWithResponse(value);
+        } catch (error) {
+          if (!gatt.connected) throw error;
+          throw new ProtocolError(messages.devicePairing.failed, { cause: error });
+        }
+      },
       async writeName(value) {
         if (!name) throw new ProtocolError(messages.deviceRename.unavailable);
         try {
@@ -229,7 +281,7 @@ async function connectBluetooth(device: BluetoothDevice, onDisconnect: () => voi
 
 export async function connect(target: ConnectionTarget, onDisconnect: (reason?: string) => void,
   bundledVersion: string, reconnect = false, onStreamRequest?: () => void,
-  expectedFormat?: ExpectedAudioFormat, onNextTrackRequest?: () => void): Promise<AudioConnection> {
+  expectedFormat?: ExpectedAudioFormat, onNextTrackRequest?: () => void, pairingCode?: string): Promise<AudioConnection> {
   const abort = new AbortController();
   let queue: Promise<void> = Promise.resolve();
   let initialized = false;
@@ -247,7 +299,7 @@ export async function connect(target: ConnectionTarget, onDisconnect: (reason?: 
   };
   const link: AudioLink = target.kind === "usb"
     ? await connectUsb(target.device, lost, verifyFirmware, reconnect, expectedFormat)
-    : await connectBluetooth(target.device, lost, verifyFirmware);
+    : await connectBluetooth(target.device, lost, verifyFirmware, pairingCode);
 
   const close = async (graceful = true): Promise<void> => {
     const connected = !abort.signal.aborted;
@@ -351,6 +403,18 @@ export async function connect(target: ConnectionTarget, onDisconnect: (reason?: 
     const supportedChannels = await operation(link.readChannels);
     channels = supportedChannels ?? 1;
     const deviceName = decodeDeviceName(await operation(link.readName));
+    let savedPairingCode = decodePairingConfig(await operation(link.readPairingConfig));
+    const setPairingCode = savedPairingCode !== undefined ? (code: string) => operation(async () => {
+      await link.writePairingConfig(encodePairingConfig(code));
+      const saved = decodePairingConfig(await link.readPairingConfig());
+      if (saved !== code) throw new ProtocolError(messages.devicePairing.failed);
+      savedPairingCode = saved;
+      if (target.kind === "bluetooth") {
+        if (code) await link.pair!(code);
+        else forgetPairingCredential(target.device.id);
+      }
+      return saved;
+    }) : undefined;
     const restart = await operation(link.supportsRestart) ? () => operation(link.restart) : undefined;
     const rename = deviceName ? (suffix: string) => operation(async () => {
       if (!validDeviceSuffix(suffix)) throw new ProtocolError(messages.deviceRename.invalid);
@@ -442,6 +506,8 @@ export async function connect(target: ConnectionTarget, onDisconnect: (reason?: 
       get channels() { return channels; },
       supportsSampleRate: !!profile,
       supportsChannels: supportedChannels !== undefined,
+      get pairingCode() { return savedPairingCode; },
+      setPairingCode,
       firmwareVersion: link.firmwareVersion, close, readAudio, waitForAudioAck, deviceName, rename, restart, offline,
       async control(action, argument) {
         const nextRate = action === "format" ? argument & 0xffff : action === "sampleRate" ? argument : undefined;

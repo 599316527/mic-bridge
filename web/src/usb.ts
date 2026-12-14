@@ -129,6 +129,18 @@ async function openUsbDevice(usb: USB, device: USBDevice, onDisconnect: () => vo
         if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.errors.usbTransferFailed);
         return result.data;
       },
+      async readPairingConfig(): Promise<DataView | undefined> {
+        const result = await device.controlTransferIn(request(0x4d), 6);
+        if (result.status === "stall") return undefined;
+        if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.errors.usbTransferFailed);
+        return result.data;
+      },
+      async writePairingConfig(value: Uint8Array<ArrayBuffer>): Promise<void> {
+        const result = await device.controlTransferOut(request(0x4d), value);
+        if (result.status !== "ok" || result.bytesWritten !== value.byteLength) {
+          throw new UsbConnectionError(messages.devicePairing.failed);
+        }
+      },
       async writeName(value: Uint8Array<ArrayBuffer>): Promise<void> {
         const result = await device.controlTransferOut(request(0x45), value);
         if (result.status !== "ok" || result.bytesWritten !== value.byteLength) {

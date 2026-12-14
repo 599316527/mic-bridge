@@ -3,7 +3,8 @@ set -eu
 project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 docker run --rm --mount "type=bind,src=$project_dir,dst=/project" -w /project \
     espressif/idf:v5.5.1 sh -c \
-    'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain main/stream_core.c tests/stream_core_test.c -o /tmp/stream-core-test && /tmp/stream-core-test &&
+    'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain main/device_pairing.c tests/device_pairing_test.c -o /tmp/device-pairing-test && /tmp/device-pairing-test &&
+     cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain main/stream_core.c tests/stream_core_test.c -o /tmp/stream-core-test && /tmp/stream-core-test &&
      cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain main/stream_core.c main/offline_audio.c tests/offline_audio_test.c -o /tmp/offline-audio-test && /tmp/offline-audio-test &&
      cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain main/stream_core.c main/stream_opus.c tests/stream_opus_test.c -o /tmp/stream-opus-test && /tmp/stream-opus-test &&
      cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain main/sticks3_screen.c tests/sticks3_screen_test.c -lm -o /tmp/sticks3-screen-test && /tmp/sticks3-screen-test &&

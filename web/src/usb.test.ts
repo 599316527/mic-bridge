@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { chooseDevice, connect, ProtocolError } from "./api";
 import { messages } from "./i18n";
+import { decodePairingConfig, encodePairingConfig } from "./pairing";
 import { prepare } from "./upload";
 
 test.each([
@@ -108,6 +109,7 @@ test.each([
     },
   };
   let peerSuffix = "5678";
+  let peerPairingCode = "00123";
   let peerRestarts = 0;
   const peer = {
     ...link, serialNumber: "DEADBEEF5678",
@@ -116,6 +118,9 @@ test.each([
     async claimInterface() {},
     async controlTransferIn(request: USBControlTransferParameters) {
       if (!this.opened) return { status: "stall" };
+      if (request.request === 0x4d && esp32 && configurable) {
+        return { status: "ok", data: new DataView(encodePairingConfig(peerPairingCode).buffer) };
+      }
       if (request.request === 0x45) {
         return { status: "ok", data: new DataView(new TextEncoder().encode(this.serialNumber + peerSuffix).buffer) };
       }
@@ -135,6 +140,10 @@ test.each([
     },
     async controlTransferOut(request: USBControlTransferParameters, value?: DataView | Uint8Array) {
       if (!this.opened) throw new Error("Command sent to a closed device");
+      if (request.request === 0x4d && esp32 && configurable && value) {
+        peerPairingCode = decodePairingConfig(new DataView(value.buffer, value.byteOffset, value.byteLength))!;
+        return { status: "ok", bytesWritten: value.byteLength };
+      }
       if (request.request === 0x46 && !value) {
         peerRestarts++;
         return { status: "ok", bytesWritten: 0 };
@@ -195,6 +204,16 @@ test.each([
     selection = peer;
     const otherTarget = await chooseDevice("usb");
     const other = await connect(otherTarget, () => {}, "0.2.0");
+    if (esp32 && configurable) {
+      expect(other.pairingCode).toBe("00123");
+      await other.setPairingCode!("00000");
+      expect(other.pairingCode).toBe("00000");
+      await other.setPairingCode!("");
+      expect(other.pairingCode).toBe("");
+    } else {
+      expect(other.pairingCode).toBeUndefined();
+      expect(other.setPairingCode).toBeUndefined();
+    }
     expect(other.deviceName?.suffix).toBe("5678");
     if (!other.rename) throw new Error("Device naming capability was not detected");
     await expect(other.rename("pico!")).rejects.toThrow(messages.deviceRename.invalid);

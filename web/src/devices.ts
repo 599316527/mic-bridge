@@ -6,6 +6,7 @@ import { messages } from "./i18n";
 import type { AudioChannels, AudioFormat, ExpectedAudioFormat } from "./pcm";
 import { LocalizedError, localizedMessage } from "./ui-error";
 import { stopDevice } from "./upload";
+import { PairingError } from "./pairing";
 
 export type Device = {
   readonly id: string;
@@ -22,6 +23,8 @@ export type Device = {
   readonly firmwareVersion: string | undefined;
   readonly sampleRate: number | undefined;
   readonly channels: AudioChannels | undefined;
+  readonly pairingCode?: string | undefined;
+  readonly pairingRequest?: number;
 };
 
 export type DeviceState = {
@@ -60,7 +63,7 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
 
   function schedule(entry: Entry): void {
     const delay = reconnectDelays[entry.attempts];
-    if (!autoReconnect || entry.timer !== undefined || entry.device.state !== "offline" || delay === undefined) return;
+    if (!autoReconnect || entry.device.pairingRequest || entry.timer !== undefined || entry.device.state !== "offline" || delay === undefined) return;
     entry.timer = setTimeout(() => {
       entry.timer = undefined;
       entry.attempts++;
@@ -78,7 +81,8 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
     schedule(entry);
   }
 
-  async function open(entry: Entry, reconnecting: boolean, automatic: boolean, expectedFormat?: ExpectedAudioFormat): Promise<void> {
+  async function open(entry: Entry, reconnecting: boolean, automatic: boolean, expectedFormat?: ExpectedAudioFormat,
+    pairingCode?: string): Promise<void> {
     const { target } = entry;
     if (entries.get(target.id) !== entry || entry.device.state !== "offline") return;
     if (!automatic) cancelRetry(entry);
@@ -86,7 +90,7 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
     publish();
     try {
       const link = await connect(target, reason => disconnect(entry, link, reason),
-        entry.bundledVersion, reconnecting, onStreamRequest, expectedFormat, onNextTrackRequest);
+        entry.bundledVersion, reconnecting, onStreamRequest, expectedFormat, onNextTrackRequest, pairingCode);
       const serial = link.deviceName?.serial ?? entry.serial;
       if (serial && [...entries.values()].some(other => other !== entry && other.serial === serial)) {
         await link.close();
@@ -106,12 +110,18 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
         supportsSampleRate: link.supportsSampleRate,
         supportsChannels: link.supportsChannels, channels: link.channels,
         supportsStorage: !!link.offline,
+        pairingCode: link.pairingCode, pairingRequest: 0,
       };
       publish();
     } catch (error) {
       const fallback = target.kind === "usb" ? messages.errors.usbConnectFailed : messages.errors.bluetoothConnectFailed;
       entry.device = { ...entry.device, state: "offline", error: localizedMessage(error, fallback) };
       publish();
+      if (error instanceof PairingError) {
+        entry.device = { ...entry.device, pairingRequest: (entry.device.pairingRequest ?? 0) + 1 };
+        publish();
+        return;
+      }
       if (error instanceof IncompatibleFirmware) {
         feedback.alert({ title: messages.errors.firmwareIncompatibleTitle, message: error.message });
       } else if (!expectedFormat && (!automatic || entry.attempts >= reconnectDelays.length)) {
@@ -243,6 +253,16 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
     await open(entry, true, false, link.supportsChannels ? format : { sampleRate: format.sampleRate });
   }
 
+  async function setPairingCode(id: string, code: string): Promise<void> {
+    const entry = entries.get(id);
+    const link = entry?.connection;
+    if (!entry || !link?.setPairingCode) throw new LocalizedError(messages.devicePairing.unavailable);
+    const saved = await link.setPairingCode(code);
+    if (entries.get(id) !== entry || entry.connection !== link) return;
+    entry.device = { ...entry.device, pairingCode: saved };
+    publish();
+  }
+
   async function restart(id: string): Promise<boolean> {
     const entry = entries.get(id);
     const link = entry?.connection;
@@ -270,12 +290,12 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
   }
 
   return {
-    add, remove, rename, restart, setFormat,
+    add, remove, rename, restart, setFormat, setPairingCode,
     connection: (id: string) => entries.get(id)?.connection,
-    reconnect(id: string) {
+    reconnect(id: string, pairingCode?: string) {
       const entry = entries.get(id);
       if (!entry) return;
-      return open(entry, true, false);
+      return open(entry, true, false, undefined, pairingCode);
     },
     setAutoReconnect(enabled: boolean) {
       autoReconnect = enabled;

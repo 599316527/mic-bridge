@@ -4,6 +4,7 @@
 #include <string.h>
 #include "audio_protocol.h"
 #include "device_identity.h"
+#include "device_pairing.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "host/ble_att.h"
@@ -42,6 +43,8 @@ static const ble_uuid128_t audio_ack_uuid = AUDIO_UUID(10);
 static const ble_uuid128_t audio_channels_uuid = AUDIO_UUID(11);
 static const ble_uuid128_t store_uuid = AUDIO_UUID(12);
 static const ble_uuid128_t store_segments_uuid = AUDIO_UUID(13);
+static const ble_uuid128_t pairing_uuid = AUDIO_UUID(15);
+static const ble_uuid128_t pairing_config_uuid = AUDIO_UUID(16);
 #if CONFIG_MICBRIDGE_STICKS3
 static const ble_uuid128_t next_track_uuid = AUDIO_UUID(14);
 #endif
@@ -49,6 +52,7 @@ static const ble_uuid128_t next_track_uuid = AUDIO_UUID(14);
 static int access_store_segments(uint16_t connection, uint16_t handle,
                                  struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
+    if (!device_pairing_authorized(connection)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
     (void)connection;
     (void)handle;
     (void)arg;
@@ -70,6 +74,7 @@ static int access_store_segments(uint16_t connection, uint16_t handle,
 static int access_store(uint16_t connection, uint16_t handle,
                         struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
+    if (!device_pairing_authorized(connection)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
     (void)connection;
     (void)handle;
     (void)arg;
@@ -95,6 +100,7 @@ static int access_store(uint16_t connection, uint16_t handle,
 static int access_stream_request(uint16_t connection, uint16_t handle,
                                  struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
+    if (!device_pairing_authorized(connection)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
     (void)connection;
     (void)handle;
     (void)arg;
@@ -109,6 +115,7 @@ static int access_stream_request(uint16_t connection, uint16_t handle,
 static int access_restart(uint16_t connection, uint16_t handle,
                           struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
+    if (!device_pairing_authorized(connection)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
     (void)connection;
     (void)handle;
     (void)arg;
@@ -125,6 +132,7 @@ static int access_restart(uint16_t connection, uint16_t handle,
 static int access_name(uint16_t connection, uint16_t handle,
                        struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
+    if (!device_pairing_authorized(connection)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
     (void)connection;
     (void)handle;
     (void)arg;
@@ -163,7 +171,7 @@ static void encode_status(uint16_t connection, uint8_t value[AUDIO_STATUS_SIZE])
 static void notify_audio_ack(struct ble_npl_event *event)
 {
     (void)event;
-    if (!audio_ack_subscribed || ble_att_mtu(link_handle) < AUDIO_STATUS_SIZE + 3) return;
+    if (!device_pairing_authorized(link_handle) || !audio_ack_subscribed || ble_att_mtu(link_handle) < AUDIO_STATUS_SIZE + 3) return;
     uint8_t value[AUDIO_STATUS_SIZE];
     encode_status(link_handle, value);
     struct os_mbuf *packet = ble_hs_mbuf_from_flat(value, sizeof(value));
@@ -173,6 +181,7 @@ static void notify_audio_ack(struct ble_npl_event *event)
 static int access_status(uint16_t connection, uint16_t handle,
                          struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
+    if (!device_pairing_authorized(connection)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
     (void)handle;
     (void)arg;
     uint8_t value[AUDIO_STATUS_SIZE];
@@ -184,6 +193,7 @@ static int access_status(uint16_t connection, uint16_t handle,
 static int access_profile(uint16_t connection, uint16_t handle,
                           struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
+    if (!device_pairing_authorized(connection)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
     (void)connection;
     (void)handle;
     (void)arg;
@@ -196,6 +206,7 @@ static int access_profile(uint16_t connection, uint16_t handle,
 static int access_write(uint16_t connection, uint16_t handle,
                         struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
+    if (!device_pairing_authorized(connection)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
     (void)connection;
     (void)handle;
     uint8_t value[512];
@@ -221,6 +232,7 @@ static int access_write(uint16_t connection, uint16_t handle,
 static int access_channels(uint16_t connection, uint16_t handle,
                            struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
+    if (!device_pairing_authorized(connection)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
     (void)connection;
     (void)handle;
     (void)arg;
@@ -229,10 +241,56 @@ static int access_channels(uint16_t connection, uint16_t handle,
            0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
+static int access_pairing(uint16_t connection, uint16_t handle,
+                          struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    (void)handle;
+    (void)arg;
+    if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+        const uint8_t required = device_pairing_required();
+        return os_mbuf_append(ctxt->om, &required, sizeof(required)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+    uint8_t value[DEVICE_PAIRING_REQUEST_SIZE];
+    uint16_t length;
+    if (ble_hs_mbuf_to_flat(ctxt->om, value, sizeof(value), &length) != 0) {
+        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    }
+    if (!device_pairing_pair(connection, value, length)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+    if (value[0] == DEVICE_PAIRING_AUTHENTICATE) {
+        audio_stream_set_connected(AUDIO_SOURCE_BLE, true);
+        audio_stream_select_source(AUDIO_SOURCE_BLE);
+    }
+    return 0;
+}
+
+static int access_pairing_config(uint16_t connection, uint16_t handle,
+                                 struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    if (!device_pairing_authorized(connection)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+    (void)handle;
+    (void)arg;
+    uint8_t value[DEVICE_PAIRING_CONFIG_SIZE];
+    if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+        const size_t length = device_pairing_read(value);
+        return os_mbuf_append(ctxt->om, value, length) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+    uint16_t length;
+    if (ble_hs_mbuf_to_flat(ctxt->om, value, sizeof(value), &length) != 0) {
+        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    }
+    return device_pairing_store(connection, value, length) ? 0 : BLE_ATT_ERR_UNLIKELY;
+}
+
 static const struct ble_gatt_svc_def services[] = {{
     .type = BLE_GATT_SVC_TYPE_PRIMARY,
     .uuid = &service_uuid.u,
     .characteristics = (struct ble_gatt_chr_def[]) {{
+        .uuid = &pairing_uuid.u, .access_cb = access_pairing,
+        .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE,
+    }, {
+        .uuid = &pairing_config_uuid.u, .access_cb = access_pairing_config,
+        .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE,
+    }, {
         .uuid = &control_uuid.u, .access_cb = access_write,
         .flags = BLE_GATT_CHR_F_WRITE,
     }, {
@@ -312,14 +370,18 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             break;
         }
         ESP_LOGI(TAG, "connected handle=%u", event->connect.conn_handle);
-        audio_stream_set_connected(AUDIO_SOURCE_BLE, true);
-        audio_stream_select_source(AUDIO_SOURCE_BLE);
         link_handle = event->connect.conn_handle;
+        device_pairing_connect(link_handle);
+        if (device_pairing_authorized(link_handle)) {
+            audio_stream_set_connected(AUDIO_SOURCE_BLE, true);
+            audio_stream_select_source(AUDIO_SOURCE_BLE);
+        }
         link_step = 0;
         ble_npl_callout_reset(&link_timer, ble_npl_time_ms_to_ticks32(LINK_TUNING_STEP_MS));
         break;
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "disconnected reason=%d", event->disconnect.reason);
+        device_pairing_disconnect();
         audio_stream_set_connected(AUDIO_SOURCE_BLE, false);
         ble_npl_callout_stop(&link_timer);
         audio_ack_subscribed = false;

@@ -37,9 +37,11 @@ type bleLink struct {
 	hasStore, hasSegments             bool
 	hasRestart, hasStreamButton       bool
 	hasNextTrack                      bool
+	pairing, pairingConfig            cbgo.Characteristic
+	hasPairing, hasPairingConfig      bool
 }
 
-func connectBLE(ctx context.Context, id string) (*bleLink, error) {
+func openBLE(ctx context.Context, id string) (*bleLink, error) {
 	cm, delegate, err := startCentral(ctx)
 	if err != nil {
 		return nil, err
@@ -119,6 +121,10 @@ func (l *bleLink) discover() error {
 				l.streamButton, l.hasStreamButton = characteristic, true
 			case bleNextTrackUUID:
 				l.nextTrackButton, l.hasNextTrack = characteristic, true
+			case blePairingUUID:
+				l.pairing, l.hasPairing = characteristic, true
+			case blePairingConfigUUID:
+				l.pairingConfig, l.hasPairingConfig = characteristic, true
 			case bleAckUUID:
 				l.ack, haveAck = characteristic, true
 			}
@@ -311,4 +317,21 @@ func (l *bleLink) IsReadyToSendWriteWithoutResponse(cbgo.Peripheral) {
 	case l.ready <- struct{}{}:
 	default:
 	}
+}
+
+func (l *bleLink) pairingRequirement(buf []byte) (int, error) {
+	if !l.hasPairing {
+		return 0, nil
+	}
+	return l.read(buf, l.pairing)
+}
+func (l *bleLink) pair(data []byte) error { return l.writeWithResponse(data, l.pairing) }
+func (l *bleLink) readPairingConfig(buf []byte) (int, error) {
+	if !l.hasPairingConfig {
+		return 0, nil
+	}
+	return l.read(buf, l.pairingConfig)
+}
+func (l *bleLink) writePairingConfig(data []byte) error {
+	return l.writeWithResponse(data, l.pairingConfig)
 }

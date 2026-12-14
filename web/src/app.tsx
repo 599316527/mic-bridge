@@ -8,6 +8,7 @@ import {
 import type { ConnectionKind } from "./api";
 import { ConnectionDemo } from "./connection-demo";
 import { demoDownload } from "./demo-download";
+import { DevicePairingHost } from "./device-pair-dialog";
 import { DeviceControls } from "./device-controls";
 import { Button } from "./components/ui/button";
 import { ButtonGroup } from "./components/ui/button-group";
@@ -285,4 +286,4 @@ function App() {
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing application root");
 document.documentElement.lang = language;
-createRoot(root).render(<><App /><FeedbackHost /></>);
+createRoot(root).render(<><App /><FeedbackHost /><DevicePairingHost /></>);

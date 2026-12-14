@@ -223,3 +223,22 @@ func writeBLE(c *gatt.GattCharacteristic, option gatt.GattWriteOption, data []by
 	status, err := awaitWinRT(ctx, op, gatt.SignatureGattCommunicationStatus)
 	return checkGatt(gatt.GattCommunicationStatus(uintptr(status)), err)
 }
+
+func (l *bleLink) pairingRequirement(buf []byte) (int, error) {
+	if l.pairing == nil {
+		return 0, nil
+	}
+	return readBLE(l.pairing, buf)
+}
+func (l *bleLink) pair(data []byte) error {
+	return writeBLE(l.pairing, gatt.GattWriteOptionWriteWithResponse, data)
+}
+func (l *bleLink) readPairingConfig(buf []byte) (int, error) {
+	if l.pairingConfig == nil {
+		return 0, nil
+	}
+	return readBLE(l.pairingConfig, buf)
+}
+func (l *bleLink) writePairingConfig(data []byte) error {
+	return writeBLE(l.pairingConfig, gatt.GattWriteOptionWriteWithResponse, data)
+}

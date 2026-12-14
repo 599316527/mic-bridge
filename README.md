@@ -113,8 +113,7 @@ tools. It uses the built-in macOS USB and Bluetooth frameworks at runtime.
 ```sh
 sh scripts/build-cli.sh
 ./build/micbridge devices usb
-./build/micbridge pair usb <usb-serial>
-./build/micbridge connect usb
+./build/micbridge connect usb <usb-serial>
 ./build/micbridge status
 ./build/micbridge stream ./audio-48k.wav
 ./build/micbridge disconnect
@@ -125,8 +124,7 @@ Copy `build/micbridge.exe` to Windows and run it from PowerShell:
 
 ```powershell
 .\micbridge.exe devices usb
-.\micbridge.exe pair usb <usb-serial>
-.\micbridge.exe connect usb
+.\micbridge.exe connect usb <usb-serial>
 .\micbridge.exe status
 .\micbridge.exe stream .\audio-48k.wav
 .\micbridge.exe disconnect
@@ -135,12 +133,37 @@ Copy `build/micbridge.exe` to Windows and run it from PowerShell:
 Use the board's USB data port. Windows uses the firmware's
 WinUSB interface for USB and the system Bluetooth LE adapter for Bluetooth.
 
-For Bluetooth LE, run `micbridge devices bt`, then `micbridge pair bt
-<device-id>` and `micbridge connect bt`. Use the ID from the scan output:
+For Bluetooth LE, run `micbridge devices bt`, then `micbridge pair <device-id>` and `micbridge connect bt`. Use the ID from the scan output:
 a Bluetooth UUID on macOS or a Bluetooth address on Windows.
-`pair` saves a default device for that transport. You can
+`pair` saves the paired Bluetooth device as the default. You can
 also connect directly with `micbridge connect <bt|usb> <device-id>`.
 Allow your terminal to use Bluetooth in macOS privacy settings if prompted.
+
+Each ESP32-S3 or StickS3 device has an optional **Wireless pairing code** in its
+settings. The code is five digits (including leading zeroes); leaving it empty
+turns off wireless authentication. The Random button generates a new code.
+Changing or clearing the code revokes existing pairings.
+USB connections do not require a code, so USB can also be used to change or clear it.
+The firmware saves the code across restarts.
+
+```sh
+micbridge connect usb <usb-serial>
+micbridge configure --pairing-code 00123
+micbridge disconnect
+micbridge pair <device-id> 00123
+micbridge connect bt
+# With multiple connections, select the device with -s:
+micbridge -s <device-id> configure --pairing-code ""
+```
+
+`pair` checks the wireless pairing code and saves a pairing credential for that
+device, then closes the temporary connection. If the code is omitted, the CLI
+prompts for it. `connect` uses the saved credential without asking for the code.
+The device and client both retain pairing credentials across restarts. USB can
+connect directly without pairing. In the web app, pairing and connecting happen
+in one dialog; the browser remembers the pairing for later connections. Changing
+the code in settings revokes previous pairings and pairs the current Bluetooth
+client again.
 
 Run `connect` for each board to keep multiple connections. `stream`, `status`,
 `watch`, `pause`, `resume`, `stop`, `reconnect`, and `disconnect` apply to all
@@ -358,8 +381,31 @@ total PCM bytes, aligned to complete sample frames, 1..INT32_MAX);
 8 saves the sample rate in the low 16 bits and the channel count in the high
 16 bits for the current transport while streaming is stopped.
 Beginning while a session is active is rejected. Status reports the new session ID.
-Only one BLE connection is supported. No pairing, encryption or authorization is
-configured: use in a controlled local test environment.
+Only one BLE connection is supported. Wireless pairing is optional and disabled
+by default. When a code is set, each BLE connection must authenticate before
+reading device state or settings, sending commands, transferring audio, or
+receiving progress notifications. Firmware version and the pairing requirement
+remain readable before authentication.
+
+The pairing characteristic `83b9000f-0c40-4b33-ae46-8a7b612bed12` reads one byte
+(0: no pairing required, 1: pairing required). A write with response registers a
+client using opcode 1, five ASCII code digits, and a random 32-byte credential.
+Subsequent connections authenticate with opcode 2 and the saved credential;
+the pairing code is not sent again. The device stores up to eight client
+credentials, retaining existing credentials when the same client pairs again.
+When a new client pairs at capacity, the earliest registered credential is
+replaced. Repeated pairing and authentication do not change registration order.
+Changing or clearing the pairing code revokes all saved credentials.
+
+The pairing configuration characteristic
+`83b90010-0c40-4b33-ae46-8a7b612bed12` requires authentication and reads/writes a
+version byte (1) followed by zero or five ASCII digits. USB vendor request
+`0x4d` uses the same configuration payload without authentication on ESP32-S3
+and StickS3; Pico has no wireless pairing configuration. Setting a code through
+an authenticated BLE session keeps that session authorized so it can register
+its credential again. Updating it through USB revokes existing Bluetooth
+pairings. This follows ADB's pair-then-connect workflow using MicBridge's BLE
+protocol; it does not implement ADB's cryptographic pairing protocol.
 
 | Offset | Type | Field |
 | --- | --- | --- |

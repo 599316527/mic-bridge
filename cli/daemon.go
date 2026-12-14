@@ -31,6 +31,7 @@ type request struct {
 	Indexes     []int           `json:"indexes,omitempty"`
 	Suffix      string          `json:"suffix,omitempty"`
 	Restart     bool            `json:"restart,omitempty"`
+	PairingCode *string         `json:"pairing_code,omitempty"`
 }
 
 type response struct {
@@ -67,6 +68,8 @@ type daemon struct {
 	streamProgress func(audioStatus) audioStatus
 	resumePaused   bool
 	transfer       storageStatus
+
+	pairingCredential string
 }
 
 var errDaemonBusy = errors.New("this MicBridge connection is already active or opening")
@@ -263,6 +266,9 @@ func (d *daemon) handle(ctx context.Context, req request) (audioStatus, error) {
 		if d.streamActive {
 			return s, errors.New("stop streaming before editing the device")
 		}
+		if req.PairingCode != nil && *req.PairingCode != "" && !validPairingCode(*req.PairingCode) {
+			return s, errors.New("pairing code must be exactly 5 digits")
+		}
 		if (req.Rate != 0 && !validSampleRate(req.Rate)) || req.Channels > 2 ||
 			(req.Suffix != "" && !deviceSuffix.MatchString(req.Suffix)) {
 			return s, errors.New("invalid device name or microphone format")
@@ -282,6 +288,11 @@ func (d *daemon) handle(ctx context.Context, req request) (audioStatus, error) {
 		}
 		if req.Suffix != "" {
 			if err := d.rename(req.Suffix); err != nil {
+				return s, err
+			}
+		}
+		if req.PairingCode != nil {
+			if err := d.setPairingCode(*req.PairingCode); err != nil {
 				return s, err
 			}
 		}

@@ -1,11 +1,12 @@
 import { useEffect, useId, useState } from "react";
-import { IconChevronDown, IconLoader2, IconPencil } from "@tabler/icons-react";
+import { IconChevronDown, IconDice, IconLoader2, IconPencil } from "@tabler/icons-react";
 import { sampleRates } from "./api";
 import { Button } from "./components/ui/button";
 import { ButtonGroup } from "./components/ui/button-group";
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "./components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
 import { Input } from "./components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "./components/ui/input-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./components/ui/tooltip";
 import { deviceNamePrefix, deviceSuffixMax, validDeviceSuffix } from "./device-name";
 import type { Device } from "./devices";
@@ -13,12 +14,14 @@ import { feedback } from "./feedback";
 import { messages } from "./i18n";
 import type { AudioChannels } from "./pcm";
 import { player } from "./player";
+import { randomPairingCode, validPairingCode } from "./pairing";
 import { localizedMessage } from "./ui-error";
 
 const formatSelectClass = "min-h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50";
 
 export function DeviceEditDialog({ device, busy, rateBusy }: { device: Device; busy: boolean; rateBusy: boolean }) {
   const [open, setOpen] = useState(false);
+  const [pairingCode, setPairingCode] = useState("");
   const [suffix, setSuffix] = useState("");
   const [composingSuffix, setComposingSuffix] = useState<string>();
   const [rate, setRate] = useState<number>();
@@ -26,6 +29,7 @@ export function DeviceEditDialog({ device, busy, rateBusy }: { device: Device; b
   const [saving, setSaving] = useState<"save" | "restart">();
   const [saved, setSaved] = useState(false);
   const [nameError, setNameError] = useState("");
+  const pairingId = useId();
   const nameId = useId();
   const rateId = useId();
   const channelsId = useId();
@@ -33,23 +37,28 @@ export function DeviceEditDialog({ device, busy, rateBusy }: { device: Device; b
   const rename = messages.deviceRename;
   const sampleRate = messages.deviceSampleRate;
   const channelLabels = messages.deviceChannels;
+  const pairing = messages.devicePairing;
   const unavailable = device.state === "offline" ? edit.offline : device.state === "connecting" ? messages.reconnecting :
     device.state === "restarting" ? messages.deviceRestart.restarting : "";
   const nameHint = unavailable || (device.suffix === undefined ? rename.unavailable : busy ? rename.busy : "");
   const rateHint = unavailable || (!device.supportsSampleRate ? sampleRate.unavailable : rateBusy ? sampleRate.busy : "");
   const channelsHint = unavailable || (!device.supportsChannels ? channelLabels.unavailable : rateBusy ? channelLabels.busy : "");
-  const disabledReason = nameHint && rateHint && channelsHint
+  const supportsPairing = device.board !== "pico" && device.pairingCode !== undefined;
+  const pairingHint = unavailable || (!supportsPairing ? pairing.unavailable : "");
+  const pairingChanged = supportsPairing && pairingCode !== device.pairingCode;
+  const pairingError = pairingCode && !validPairingCode(pairingCode) ? pairing.invalid : "";
+  const disabledReason = nameHint && rateHint && channelsHint && pairingHint
     ? unavailable || (device.supportsSampleRate ? rateHint : device.suffix !== undefined ? nameHint : edit.unavailable)
     : "";
   const nameChanged = device.suffix !== undefined && suffix !== device.suffix;
   const rateChanged = rate !== undefined && rate !== device.sampleRate;
   const channelsChanged = channels !== undefined && channels !== device.channels;
   const formatChanged = rateChanged || channelsChanged;
-  const canSave = !saving && composingSuffix === undefined && (nameChanged || formatChanged) &&
+  const canSave = !saving && composingSuffix === undefined && (nameChanged || formatChanged || pairingChanged) &&
     (!nameChanged || !nameHint && !nameError && validDeviceSuffix(suffix)) && (!rateChanged || !rateHint) &&
-    (!channelsChanged || !channelsHint);
+    (!channelsChanged || !channelsHint) && (!pairingChanged || !pairingHint && !pairingError);
   const canRestart = !saving && device.state === "online" && device.supportsRestart &&
-    (canSave || saved && !nameChanged && !formatChanged && !nameError && composingSuffix === undefined);
+    (canSave || saved && !nameChanged && !formatChanged && !pairingChanged && !nameError && composingSuffix === undefined);
   const action = edit.action(device.name);
   const button = (
     <Button type="button" size="icon" variant="ghost" aria-label={action} disabled={!!disabledReason}>
@@ -65,6 +74,7 @@ export function DeviceEditDialog({ device, busy, rateBusy }: { device: Device; b
     if (saving) return;
     if (next) {
       setSuffix(device.suffix ?? "");
+      setPairingCode(device.pairingCode ?? "");
       setRate(device.sampleRate);
       setChannels(device.channels);
       setComposingSuffix(undefined);
@@ -94,6 +104,12 @@ export function DeviceEditDialog({ device, busy, rateBusy }: { device: Device; b
         await player.renameDevice(device.id, suffix);
         setSaved(true);
         confirmation = device.board === "esp32s3" ? rename.savedBluetooth : rename.saved;
+      }
+      if (pairingChanged) {
+        fallback = pairing.failed;
+        await player.setDevicePairingCode(device.id, pairingCode);
+        setSaved(true);
+        confirmation ||= pairing.saved;
       }
       if (formatChanged && rate !== undefined && channels !== undefined) {
         fallback = rateChanged ? sampleRate.failed : channelLabels.failed;
@@ -195,10 +211,28 @@ export function DeviceEditDialog({ device, busy, rateBusy }: { device: Device; b
             {channelsHint && !unavailable && !saving &&
               <p id={`${channelsId}-hint`} className="text-sm text-muted-foreground">{channelsHint}</p>}
           </div>
+          {supportsPairing && <div className="flex flex-col gap-2">
+            <label htmlFor={pairingId} className="text-sm font-medium">{pairing.label}</label>
+            <InputGroup>
+              <InputGroupInput id={pairingId} type="text" inputMode="numeric" autoComplete="off" maxLength={5}
+                pattern="[0-9]{5}" value={pairingCode} disabled={!!saving || !!pairingHint}
+                aria-invalid={!!pairingError} aria-describedby={`${pairingId}-hint`}
+                onChange={event => { setPairingCode(event.currentTarget.value); setSaved(false); }} />
+              <InputGroupAddon align="inline-end">
+                <InputGroupButton size="icon-xs" aria-label={pairing.random} title={pairing.random}
+                  disabled={!!saving || !!pairingHint}
+                  onClick={() => { setPairingCode(randomPairingCode()); setSaved(false); }}>
+                  <IconDice aria-hidden="true" />
+                </InputGroupButton>
+              </InputGroupAddon>
+            </InputGroup>
+            <p id={`${pairingId}-hint`} className="text-xs text-muted-foreground/80">{pairing.description}</p>
+            {pairingError && <p className="text-sm text-destructive" role="alert">{pairingError}</p>}
+          </div>}
           <div className="flex justify-end gap-2">
               <DialogClose asChild>
                 <Button type="button" variant="ghost" className="px-2 sm:px-4"
-                  disabled={!!saving}>{saved && !nameChanged && !formatChanged ? messages.flash.close : rename.cancel}</Button>
+                  disabled={!!saving}>{saved && !nameChanged && !formatChanged && !pairingChanged ? messages.flash.close : rename.cancel}</Button>
               </DialogClose>
             <ButtonGroup>
               <Button type="submit" disabled={!canSave} aria-busy={!!saving}>

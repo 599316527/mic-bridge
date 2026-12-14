@@ -29,7 +29,11 @@ func (d *daemon) open(ctx context.Context) (audioStatus, error) {
 	if d.Transport == usb {
 		l, err = connectUSB(ctx, d.ID, audioProfile{})
 	} else {
-		l, err = connectBLE(ctx, d.ID)
+		d.pairingCredential, err = readCredential(d.target)
+		if err != nil {
+			return audioStatus{}, err
+		}
+		l, err = connectBLE(ctx, d.ID, d.pairingCredential)
 	}
 	if err != nil {
 		return audioStatus{}, err

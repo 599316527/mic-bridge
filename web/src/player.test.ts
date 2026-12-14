@@ -24,7 +24,7 @@ const deviceSpy = spyOn(deviceModule, "createDevices").mockImplementation(update
   updateDevices = update;
   return {
     add: async () => {}, remove: async () => {}, rename: async () => {}, restart: async () => true,
-    setFormat: async () => {}, reconnect: async () => {}, setAutoReconnect: () => {}, connection: () => link,
+    setFormat: async () => {}, setPairingCode: async () => {}, reconnect: async () => {}, setAutoReconnect: () => {}, connection: () => link,
   };
 });
 const readSpy = spyOn(storage, "readPlaylist").mockResolvedValue([]);

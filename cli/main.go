@@ -74,7 +74,7 @@ func rootCommand() *cobra.Command {
 	root.AddCommand(&cobra.Command{Use: "version", Short: "Show the CLI version", Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, _ []string) { cmd.Println("micbridge", cliVersion) }})
 	root.AddCommand(&cobra.Command{Use: "devices [bt|usb]", Short: "Discover MicBridge devices", Args: cobra.MaximumNArgs(1), RunE: showDevices})
-	root.AddCommand(&cobra.Command{Use: "pair <bt|usb> <device-id>", Short: "Remember a discovered device for this transport", Args: cobra.ExactArgs(2), RunE: pairDevice})
+	root.AddCommand(&cobra.Command{Use: "pair <device-id> [pairing-code]", Short: "Pair a wireless device for future connections", Args: cobra.RangeArgs(1, 2), RunE: pairDevice})
 	root.AddCommand(&cobra.Command{Use: "connect <bt|usb> [device-id]", Short: "Open a persistent device connection", Args: cobra.RangeArgs(1, 2), RunE: connectDevice})
 	root.AddCommand(&cobra.Command{Use: "_serve <bt|usb> <device-id>", Hidden: true, Args: cobra.ExactArgs(2), RunE: serveDevice})
 	var restartAfterRename bool
@@ -332,16 +332,23 @@ func printStatus(cmd *cobra.Command, r response) {
 
 func configureCommand(id *string) *cobra.Command {
 	q := request{Command: "configure"}
-	cmd := &cobra.Command{Use: "configure", Short: "Save the device name and microphone format together", Args: cobra.NoArgs,
+	var pairingCode string
+	cmd := &cobra.Command{Use: "configure", Short: "Save the device name, microphone format and wireless pairing code", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().Changed("pairing-code") {
+				if pairingCode != "" && !validPairingCode(pairingCode) {
+					return errors.New("pairing code must be exactly 5 digits, or empty to clear")
+				}
+				q.PairingCode = &pairingCode
+			}
 			if q.Suffix != "" && !deviceSuffix.MatchString(q.Suffix) {
 				return errors.New("name suffix must be 1–16 ASCII letters, digits, hyphens, or underscores")
 			}
 			if (q.Rate != 0 && !validSampleRate(q.Rate)) || q.Channels > 2 {
 				return errors.New("choose a supported sample rate and one or two channels")
 			}
-			if q.Suffix == "" && q.Rate == 0 && q.Channels == 0 {
-				return errors.New("specify --name, --sample-rate, or --channels")
+			if q.Suffix == "" && q.Rate == 0 && q.Channels == 0 && q.PairingCode == nil {
+				return errors.New("specify --name, --sample-rate, --channels, or --pairing-code")
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 			defer cancel()
@@ -356,6 +363,7 @@ func configureCommand(id *string) *cobra.Command {
 			}
 			return err
 		}}
+	cmd.Flags().StringVar(&pairingCode, "pairing-code", "", "5-digit wireless pairing code; pass an empty value to clear")
 	cmd.Flags().StringVar(&q.Suffix, "name", "", "Save a new device name suffix")
 	cmd.Flags().Uint32Var(&q.Rate, "sample-rate", 0, "Microphone sample rate in Hz")
 	cmd.Flags().Uint8Var(&q.Channels, "channels", 0, "Microphone channels (1 or 2)")
@@ -395,35 +403,48 @@ func showDevices(cmd *cobra.Command, args []string) error {
 }
 
 func pairDevice(cmd *cobra.Command, args []string) error {
-	mode, err := parseTransport(args[0])
+	if len(args) == 2 && !validPairingCode(args[1]) {
+		return errors.New("pairing code must be exactly 5 digits")
+	}
+	d, err := parseTarget(bt, args[0])
 	if err != nil {
 		return err
 	}
-	d, err := parseTarget(mode, args[1])
+	l, err := openBLE(cmd.Context(), d.ID)
 	if err != nil {
 		return err
 	}
-	if mode == bt {
-		if _, err := listBLE(cmd.Context(), d.ID); err != nil {
-			return err
+	defer l.close()
+	required, err := readPairingRequirement(l)
+	if err != nil {
+		return err
+	}
+	if required {
+		code := ""
+		if len(args) == 2 {
+			code = args[1]
+		} else {
+			cmd.Print("Enter pairing code: ")
+			if _, err := fmt.Fscanln(cmd.InOrStdin(), &code); err != nil {
+				return fmt.Errorf("read pairing code: %w", err)
+			}
 		}
-	} else {
-		devices, err := listUSB()
+		credential, err := readCredential(d)
 		if err != nil {
 			return err
 		}
-		found := false
-		for _, candidate := range devices {
-			found = found || candidate.ID == d.ID
+		credential, err = pairWireless(l, code, credential)
+		if err != nil {
+			return err
 		}
-		if !found {
-			return fmt.Errorf("USB device %s: %w", d.ID, errDeviceMissing)
+		if err := saveCredential(d, credential); err != nil {
+			return err
 		}
 	}
 	if err := remember(d); err != nil {
 		return err
 	}
-	cmd.Printf("Paired %s %s\n", mode, d.ID)
+	cmd.Printf("Paired %s\n", d.ID)
 	return nil
 }
 
@@ -465,6 +486,11 @@ func connectDevice(cmd *cobra.Command, args []string) error {
 		defer cancel()
 		result, err = daemonRequestTo(ctx, d, request{Command: "reconnect", ID: d.ID})
 		if err != nil {
+			return err
+		}
+	}
+	if mode == usb {
+		if err := remember(d); err != nil {
 			return err
 		}
 	}

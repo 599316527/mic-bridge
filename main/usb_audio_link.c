@@ -4,6 +4,7 @@
 #include "usb_microphone.h"
 #ifdef ESP_PLATFORM
 #include "esp_app_desc.h"
+#include "device_pairing.h"
 #endif
 #include "tusb.h"
 #include "usb_audio_link.h"
@@ -21,6 +22,7 @@
 #define USB_AUDIO_STORE_REQUEST 0x4a
 #define USB_AUDIO_SEGMENTS_REQUEST 0x4b
 #define USB_NEXT_TRACK_REQUEST 0x4c
+#define USB_DEVICE_PAIRING_CONFIG_REQUEST 0x4d
 #define USB_AUDIO_HEADER_SIZE 12
 
 static stream_result_t last_result;
@@ -62,6 +64,20 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, const tusb_contro
     static uint8_t command[5];
     static uint8_t name[DEVICE_NAME_INFO_MAX];
     switch (request->bRequest) {
+#ifdef ESP_PLATFORM
+    case USB_DEVICE_PAIRING_CONFIG_REQUEST: {
+        static uint8_t pairing[DEVICE_PAIRING_CONFIG_SIZE];
+        if (request->wIndex != USB_AUDIO_LINK_INTERFACE || request->wValue != 0) return false;
+        if (request->bmRequestType == 0xc1) {
+            if (stage != CONTROL_STAGE_SETUP) return true;
+            return tud_control_xfer(rhport, request, pairing, device_pairing_read(pairing));
+        }
+        if (request->bmRequestType != 0x41 ||
+            (request->wLength != 1 && request->wLength != sizeof(pairing))) return false;
+        if (stage == CONTROL_STAGE_SETUP) return tud_control_xfer(rhport, request, pairing, request->wLength);
+        return stage != CONTROL_STAGE_DATA || device_pairing_store(DEVICE_PAIRING_USB, pairing, request->wLength);
+    }
+#endif
     case USB_MS_OS_REQUEST:
         if (request->bmRequestType != 0xc0 || request->wIndex != 7) return false;
         return stage != CONTROL_STAGE_SETUP ||

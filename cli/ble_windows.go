@@ -23,12 +23,13 @@ type bleLink struct {
 	store, segments                   *gatt.GattCharacteristic
 	restartControl, streamButton      *gatt.GattCharacteristic
 	nextTrackButton                   *gatt.GattCharacteristic
+	pairing, pairingConfig            *gatt.GattCharacteristic
 	ack                               *gatt.GattCharacteristic
 	acks                              bleAckQueue
 	unsubscribe                       func()
 }
 
-func connectBLE(ctx context.Context, id string) (link, error) {
+func openBLE(ctx context.Context, id string) (*bleLink, error) {
 	if _, err := listBLE(ctx, id); err != nil {
 		return nil, err
 	}
@@ -143,6 +144,10 @@ func (l *bleLink) discover(ctx context.Context) error {
 			l.streamButton = c
 		case bleNextTrackUUID:
 			l.nextTrackButton = c
+		case blePairingUUID:
+			l.pairing = c
+		case blePairingConfigUUID:
+			l.pairingConfig = c
 		case bleAckUUID:
 			l.ack = c
 		default:
@@ -222,7 +227,7 @@ func (l *bleLink) release() {
 		l.unsubscribe()
 	}
 	for _, c := range []*gatt.GattCharacteristic{l.state, l.firmware, l.control, l.audio, l.name,
-		l.audioProfile, l.audioChannels, l.ack, l.store, l.segments, l.restartControl, l.streamButton, l.nextTrackButton} {
+		l.audioProfile, l.audioChannels, l.pairing, l.pairingConfig, l.ack, l.store, l.segments, l.restartControl, l.streamButton, l.nextTrackButton} {
 		if c != nil {
 			c.Release()
 		}

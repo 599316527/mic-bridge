@@ -1,4 +1,5 @@
 #include "device_identity.h"
+#include "device_pairing.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -19,7 +20,22 @@ esp_err_t device_identity_init(void)
     }
     snprintf(identity.serial, sizeof(identity.serial), "%02X%02X%02X%02X%02X%02X",
              mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-    name_available = nvs_open("micbridge", NVS_READWRITE, &name_storage) == ESP_OK;
+    const esp_err_t storage_error = nvs_open("micbridge", NVS_READWRITE, &name_storage);
+    name_available = storage_error == ESP_OK;
+    if (storage_error != ESP_OK) return storage_error;
+    device_pairing_storage_t pairing = {0};
+    size_t size = sizeof(pairing);
+    esp_err_t pairing_error = nvs_get_blob(name_storage, "pairing", &pairing, &size);
+    if (pairing_error == ESP_ERR_NVS_NOT_FOUND) {
+        size = sizeof(pairing.code);
+        pairing_error = nvs_get_str(name_storage, "pairing_code", pairing.code, &size);
+    } else if (pairing_error == ESP_OK && size != sizeof(pairing)) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    if (pairing_error != ESP_OK && pairing_error != ESP_ERR_NVS_NOT_FOUND) return pairing_error;
+    if (pairing.code[DEVICE_PAIRING_CODE_LENGTH] != 0 || pairing.count > DEVICE_PAIRING_MAX_CLIENTS ||
+        !device_pairing_valid((const uint8_t *)pairing.code, strlen(pairing.code))) return ESP_ERR_INVALID_ARG;
+    device_pairing_init(&pairing);
     device_identity_format_names(&identity);
     return ESP_OK;
 }
@@ -47,4 +63,9 @@ bool device_name_store(const uint8_t *value, size_t length)
     char suffix[DEVICE_SUFFIX_MAX + 1] = {0};
     memcpy(suffix, value, length);
     return nvs_set_str(name_storage, "suffix", suffix) == ESP_OK && nvs_commit(name_storage) == ESP_OK;
+}
+
+bool device_pairing_save(const device_pairing_storage_t *saved)
+{
+    return nvs_set_blob(name_storage, "pairing", saved, sizeof(*saved)) == ESP_OK && nvs_commit(name_storage) == ESP_OK;
 }

@@ -14,6 +14,16 @@ type usbSession interface {
 	releaseStreamLink() error
 }
 
+func (l *usbLink) readPairingConfig(buf []byte) (int, error) { return l.readOptional(0x4d, buf) }
+
+func (l *usbLink) writePairingConfig(data []byte) error {
+	n, err := l.control(0x41, 0x4d, data)
+	if err == nil && n != len(data) {
+		return fmt.Errorf("short USB pairing code write: %d of %d bytes", n, len(data))
+	}
+	return err
+}
+
 func connectUSB(ctx context.Context, id string, expected audioProfile) (link, error) {
 	if expected.rate != 0 {
 		return waitUSBProfile(ctx, id, expected)

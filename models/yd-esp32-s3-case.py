@@ -4,10 +4,12 @@
 # ///
 """Generate the enclosure with uv run models/yd-esp32-s3-case.py.
 
+Pass --with-pins to export the slotted base and its assembly with the shared lid.
 Millimetres in the assembly frame. The PCB top is Z=0, USB faces -Y.
 The STEP source maps to this frame as (x, y, z) = (-Z, -X, Y).
 """
 
+from argparse import ArgumentParser
 from pathlib import Path
 
 from build123d import (
@@ -32,7 +34,7 @@ def rounded(x, y, z0, width, length, radius, z1):
     return Pos(x, y, z0) * extrude(RectangleRounded(width, length, radius), z1 - z0)
 
 
-def enclosure():
+def enclosure(with_pins=False):
     outer = rounded(0, Y_CENTER, FLOOR, WIDTH, LENGTH, 2.55, ROOF)
     cavity = rounded(0, 3.145, FLOOR_INSIDE, 28.64, 64.14, 0.85, ROOF_INSIDE)
     shell = outer - cavity
@@ -50,14 +52,21 @@ def enclosure():
     base = shell & box(0, 0, FLOOR - 1, 40, 80, SEAM)
     lid = shell & box(0, 0, SEAM, 40, 80, ROOF + 1)
 
+    # The slotted base seats the board inboard of the header markings and USB tabs.
+    seat_x = 9.9 if with_pins else 14.12
+    front_seat_y = -19.5 if with_pins else -23.5
     for side in (-1, 1):
+        for y in (front_seat_y, 24.0):
+            base += box(side * seat_x, y, FLOOR_INSIDE - 0.05, 1.24, 5, PCB_SEAT)
         for y in (-23.5, 24.0):
-            base += box(side * 14.12, y, FLOOR_INSIDE - 0.05, 1.24, 5, PCB_SEAT)
             lid += box(side * 13.72, y, 0.30, 1.00, 4.30, ROOF_INSIDE + 0.05)
         base += box(side * 12.12, 29.63, FLOOR_INSIDE - 0.05, 4.70, 1.36, 1.05)
         for y in SNAP_Y:
             base -= box(side * 14.48, y, 0.49, 0.50, 5.80, 1.78)
         base -= box(side * 16.1, 1, 1.25, 4.0, 8.0, SEAM + 0.1)
+        if with_pins:
+            # STEP header bodies are 2.55 x 55.89 mm. Leave 0.30 mm per edge.
+            base -= box(side * 12.7, 0.005, FLOOR - 1, 3.15, 56.49, PCB_SEAT)
 
     clip = extrude(
         Plane.XZ * Polygon(
@@ -97,8 +106,12 @@ def enclosure():
 
 
 def main():
+    parser = ArgumentParser(description="Export the YD-ESP32-S3 enclosure.")
+    parser.add_argument("--with-pins", action="store_true",
+                        help="export the slotted base and assembly for bottom-mounted pin headers")
+    with_pins = parser.parse_args().with_pins
     dest = Path(__file__).resolve().parent
-    base, lid = enclosure()
+    base, lid = enclosure(with_pins=with_pins)
     for part, label, color in (
         (base, "Base", Color(0.75, 0.53, 0.22)),
         (lid, "Lid", Color(0.93, 0.72, 0.34)),
@@ -108,12 +121,14 @@ def main():
         part.label = label
         part.color = color
 
-    export_step(Compound(label="YD-ESP32-S3 Case", children=[base, lid]),
-                dest / "YD-ESP32-S3-case.step")
+    suffix = "-with-pins" if with_pins else ""
+    export_step(Compound(label=f"YD-ESP32-S3 Case{suffix}", children=[base, lid]),
+                dest / f"YD-ESP32-S3-case{suffix}.step")
     print_base = Pos(0, -Y_CENTER, -FLOOR) * base
-    print_lid = Pos(0, Y_CENTER, ROOF) * lid.mirror(Plane.XZ).mirror(Plane.XY)
-    export_stl(print_base, dest / "YD-ESP32-S3-case-base.stl", tolerance=0.015)
-    export_stl(print_lid, dest / "YD-ESP32-S3-case-lid.stl", tolerance=0.015)
+    export_stl(print_base, dest / f"YD-ESP32-S3-case{suffix}-base.stl", tolerance=0.015)
+    if not with_pins:
+        print_lid = Pos(0, Y_CENTER, ROOF) * lid.mirror(Plane.XZ).mirror(Plane.XY)
+        export_stl(print_lid, dest / "YD-ESP32-S3-case-lid.stl", tolerance=0.015)
 
 
 if __name__ == "__main__":

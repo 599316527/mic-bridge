@@ -23,11 +23,12 @@ for action do
     case "$action" in
         build|all)
             sh "$project_dir/scripts/build-sticks3.sh"
+            sh "$project_dir/scripts/build-esp32s31.sh"
             sh "$project_dir/scripts/build-rp2040.sh"
             exec docker run --rm \
                 --mount "type=bind,src=$project_dir,dst=/project" \
                 -w /project -u "$(id -u):$(id -g)" -e HOME=/tmp \
-                espressif/idf:v5.5.1 python3 scripts/package-firmware.py
+                espressif/idf:v6.1.1 python3 scripts/package-firmware.py
             ;;
     esac
 done

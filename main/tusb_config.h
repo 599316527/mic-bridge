@@ -1,11 +1,22 @@
 #pragma once
 
+#include "sdkconfig.h"
 #include "stream_core.h"
 
+#ifndef CFG_TUSB_MCU
+#if CONFIG_IDF_TARGET_ESP32S31
+#define CFG_TUSB_MCU OPT_MCU_ESP32S31
+#else
 #define CFG_TUSB_MCU OPT_MCU_ESP32S3
+#endif
+#endif
 #define CFG_TUSB_OS OPT_OS_FREERTOS
 #define CFG_TUSB_OS_INC_PATH freertos/
+#if CONFIG_IDF_TARGET_ESP32S31
+#define CFG_TUSB_RHPORT0_MODE (OPT_MODE_DEVICE | OPT_MODE_HIGH_SPEED)
+#else
 #define CFG_TUSB_RHPORT0_MODE (OPT_MODE_DEVICE | OPT_MODE_FULL_SPEED)
+#endif
 #define CFG_TUSB_DEBUG 0
 #define CFG_TUD_ENABLED 1
 #define CFG_TUD_ENDPOINT0_SIZE 64

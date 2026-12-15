@@ -1,10 +1,15 @@
+set(priv_reqs esp_app_format esp_driver_gpio esp_driver_i2c esp_driver_i2s esp_driver_spi esp_hw_support
+              esp_lcd esp_partition esp_psram spi_flash esp_timer nvs_flash bt)
+if(IDF_VERSION_MAJOR LESS 6)
+    list(APPEND priv_reqs usb)
+endif()
+
 idf_component_register(
     SRCS "main.c" "stream_core.c" "stream_opus.c" "audio_stream.c" "usb_microphone.c"
          "usb_descriptors.c" "usb_audio_link.c" "ble_audio.c"
          "audio_protocol.c" "device_identity.c" "device_name.c" "device_pairing.c" "offline_audio.c" "offline_flash.c" "offline_opus.c"
     INCLUDE_DIRS "."
-    PRIV_REQUIRES esp_app_format esp_driver_gpio esp_driver_i2c esp_driver_i2s esp_driver_spi esp_lcd esp_partition esp_psram
-                  spi_flash esp_timer nvs_flash usb bt
+    PRIV_REQUIRES ${priv_reqs}
     WHOLE_ARCHIVE)
 
 idf_component_get_property(tinyusb_lib espressif__tinyusb COMPONENT_LIB)

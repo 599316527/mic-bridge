@@ -25,9 +25,15 @@
 static const char *TAG = "micbridge";
 #if CONFIG_MICBRIDGE_STICKS3
 static const gpio_num_t playback_button = GPIO_NUM_11;
+static const gpio_num_t status_led_gpio = GPIO_NUM_NC;
 static const bool sticks3 = true;
+#elif CONFIG_IDF_TARGET_ESP32S31
+static const gpio_num_t playback_button = GPIO_NUM_61;
+static const gpio_num_t status_led_gpio = GPIO_NUM_60;
+static const bool sticks3 = false;
 #else
 static const gpio_num_t playback_button = GPIO_NUM_0;
+static const gpio_num_t status_led_gpio = GPIO_NUM_48;
 static const bool sticks3 = false;
 #endif
 static atomic_bool restart_requested;
@@ -105,7 +111,7 @@ void app_main(void)
     led_strip_handle_t strip = NULL;
     if (!sticks3) {
         const led_strip_config_t strip_config = {
-            .strip_gpio_num = 48,
+            .strip_gpio_num = status_led_gpio,
             .max_leds = 1,
             .led_model = LED_MODEL_WS2812,
             .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB,

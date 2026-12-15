@@ -10,7 +10,7 @@ then use the web app to stream audio to MicBridge.
 
 | Board | Control connection | USB microphone output |
 | --- | --- | --- |
-| YD-ESP32-S3 or M5Stack StickS3 | USB or Bluetooth LE | 16, 24, 32, or 48 kHz, mono or stereo. Defaults to 48 kHz stereo over USB and 16 kHz mono over Bluetooth |
+| YD-ESP32-S3, Maple ESP32-S31 Alef, or M5Stack StickS3 | USB or Bluetooth LE | 16, 24, 32, or 48 kHz, mono or stereo. Defaults to 48 kHz stereo over USB and 16 kHz mono over Bluetooth |
 | RP2040 | USB | 16, 24, 32, or 48 kHz, mono or stereo. Defaults to 16 kHz stereo |
 
 ### YD-ESP32-S3 hardware
@@ -46,6 +46,13 @@ the recording input. The board routes the speaker audio into the microphone at
 48 kHz mono. Hold **BOOT** again to return to Bluetooth/USB streaming.
 With the web app connected over Bluetooth or USB, tap **BOOT** to start, pause,
 or resume streaming the current track. The RGB LED turns white for one second.
+
+### Maple ESP32-S31 Alef hardware
+
+- ESP32-S31-WROOM-3 module with 16 MB Quad SPI Flash and 16 MB Octal SPI PSRAM.
+- UART0 console at 115200 baud and CH343P automatic download circuit on the **UART** Type-C port.
+- USB 2.0 High-Speed OTG on the **HOST** Type-C port exposing `BridgeMic-XXXX` (and `BridgeIn-XXXX` in speaker mode) plus the WebUSB control interface.
+- Status RGB LED on GPIO60 (same color states as YD-ESP32-S3) and **BOOT** button on GPIO61 (tap to start/pause streaming or offline audio; hold 1 second to toggle USB speaker loopback mode).
 
 ## Use
 
@@ -216,31 +223,47 @@ file, use `--manifest tracks.json` with a JSON array such as:
 Flash the same firmware as the browser with the CLI:
 
 - `micbridge flash esp32s3 --port /dev/cu.usbmodem...` for YD-ESP32-S3.
+- `micbridge flash esp32s31 --port /dev/cu.wchusbserial...` for Maple ESP32-S31 Alef.
 - `micbridge flash sticks3 --port /dev/cu.usbmodem...` for StickS3 in download mode.
 - `micbridge flash pico` for Raspberry Pi Pico in BOOTSEL mode.
 
 Add `--source web/dist` to use a local Docker build. `--erase-flash` also removes
 the board's offline audio and settings. Install [esptool v5](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/esptool/basic-commands.html)
-for YD-ESP32-S3 and StickS3, or [picotool](https://github.com/raspberrypi/picotool)
+(v5.6.0+ for ESP32-S31) for ESP32 boards, or [picotool](https://github.com/raspberrypi/picotool)
 for Pico. `micbridge version` reports the shared CLI and firmware version.
 
 ## Build with Docker
 
 Requires a running Docker engine. The build script uses `espressif/idf:v5.5.1`
-for YD-ESP32-S3 and StickS3, and Pico SDK 2.2.0 for Raspberry Pi Pico.
+for YD-ESP32-S3 and StickS3, `espressif/idf:v6.1.1` for Maple ESP32-S31 Alef,
+and Pico SDK 2.2.0 for Raspberry Pi Pico.
 
 ```sh
 sh scripts/build.sh
 ```
 
 Firmware is generated in `build/`. The build packages `firmware.json`,
-`firmware-sticks3.json`, and `micbridge-rp2040.uf2` in `web/dist/` alongside
-`firmware-version.json` for all three boards.
+`firmware-esp32s31.json`, `firmware-sticks3.json`, and `micbridge-rp2040.uf2`
+in `web/dist/` alongside `firmware-version.json` for all four boards.
 
 The [GitHub Releases](https://github.com/599316527/mic-bridge/releases) firmware
 assets are generated in `build/release-v<version>/`. Flash the board-specific
-`micbridge-firmware-esp32s3-*.bin` or `micbridge-firmware-sticks3-*.bin` at `0x0`.
+`micbridge-firmware-esp32s3-*.bin`, `micbridge-firmware-esp32s31-*.bin`, or
+`micbridge-firmware-sticks3-*.bin` at `0x0`.
 Copy `micbridge-firmware-rp2040-*.uf2` to `RPI-RP2` in BOOTSEL mode.
+
+## Build and flash Maple ESP32-S31 Alef
+
+Run `sh scripts/build-esp32s31.sh` with Docker running (`espressif/idf:v6.1.1`).
+Connect the board's **UART** Type-C port and flash with:
+
+```sh
+sh scripts/flash-esp32s31.sh /dev/cu.wchusbserialYOUR_DEVICE
+```
+
+Then connect the **HOST** Type-C port to the computer or phone running the
+recording app. If automatic download mode fails, hold **BOOT**, tap **EN**,
+then release **BOOT**.
 
 ## Build and flash M5Stack StickS3
 
@@ -302,6 +325,9 @@ or Edge. Click **Flash firmware** in the top-right corner of the MicBridge home 
 
 - **ESP32-S3 N16R8**. Connect the COM Type-C port with a USB data cable, choose
   **ESP32-S3**, then choose the serial port under **Select port and flash**.
+- **Maple ESP32-S31 Alef**. Connect the UART Type-C port with a USB data cable,
+  choose **Maple ESP32-S31 Alef**, then choose the serial port under
+  **Select port and flash**.
 - **M5Stack StickS3**. Connect the USB-C data port. Hold the power button until
   the green LED blinks, then release it. Choose **M5Stack StickS3** and select
   the serial port under **Select port and flash**.

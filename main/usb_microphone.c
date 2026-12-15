@@ -18,6 +18,15 @@ static esp_timer_handle_t profile_timer;
 static esp_timer_handle_t reconnect_timer;
 static bool speaker_mic_active;
 static atomic_uint speaker_audio_at_ms;
+static uint8_t mic_frame[AUDIO_MAX_PACKET_BYTES];
+static size_t mic_frame_offset;
+static size_t mic_frame_size;
+
+static void reset_mic_frame(void)
+{
+    mic_frame_offset = 0;
+    mic_frame_size = 0;
+}
 
 bool usb_speaker_audio_active(void)
 {
@@ -119,7 +128,12 @@ esp_err_t usb_microphone_init(void)
 {
     const usb_phy_config_t phy_config = {
         .controller = USB_PHY_CTRL_OTG,
+#if CONFIG_IDF_TARGET_ESP32S31
+        .target = USB_PHY_TARGET_UTMI,
+        .otg_speed = USB_PHY_SPEED_HIGH,
+#else
         .target = USB_PHY_TARGET_INT,
+#endif
         .otg_mode = USB_OTG_MODE_DEVICE,
     };
     usb_phy_handle_t phy;
@@ -150,29 +164,37 @@ esp_err_t usb_microphone_init(void)
            ESP_OK : ESP_ERR_NO_MEM;
 }
 
-bool tud_audio_tx_done_pre_load_cb(uint8_t rhport, uint8_t func_id,
-                                  uint8_t ep_in, uint8_t alt)
+static bool write_microphone_packet(void)
 {
-    (void)rhport;
-    (void)func_id;
-    (void)ep_in;
-    (void)alt;
-    uint8_t packet[AUDIO_MAX_PACKET_BYTES] = {0};
-    const size_t size = usb_microphone_rate() * usb_microphone_channels() * 2u / 1000u;
+    const size_t ms_size = usb_microphone_rate() * usb_microphone_channels() * 2u / 1000u;
+#if TUD_OPT_HIGH_SPEED
+    const bool high_speed = tud_speed_get() == TUSB_SPEED_HIGH;
+#else
+    const bool high_speed = false;
+#endif
+    const size_t size = high_speed ? (ms_size / 8u) : ms_size;
     if (usb_microphone_source_ready(AUDIO_SOURCE_SPEAKER)) {
+        uint8_t packet[AUDIO_MAX_PACKET_BYTES] = {0};
         if (speaker_mic_active) tud_audio_n_read(USB_SPEAKER_FUNCTION, packet, size);
-    } else {
-        audio_stream_usb_read(packet, size);
+        return tud_audio_write(packet, size) == size;
     }
-    return tud_audio_write(packet, size) == size;
+    if (!high_speed) {
+        uint8_t packet[AUDIO_MAX_PACKET_BYTES] = {0};
+        audio_stream_usb_read(packet, size);
+        return tud_audio_write(packet, size) == size;
+    }
+    if (mic_frame_offset >= mic_frame_size || mic_frame_size != ms_size) {
+        audio_stream_usb_read(mic_frame, ms_size);
+        mic_frame_offset = 0;
+        mic_frame_size = ms_size;
+    }
+    const bool ok = tud_audio_write(mic_frame + mic_frame_offset, size) == size;
+    mic_frame_offset += size;
+    return ok;
 }
 
-bool tud_audio_rx_done_post_read_cb(uint8_t rhport, uint16_t received, uint8_t func_id,
-                                   uint8_t ep_out, uint8_t alt)
+static void record_speaker_activity(uint8_t func_id, uint16_t received)
 {
-    (void)rhport;
-    (void)ep_out;
-    (void)alt;
     if (func_id == USB_SPEAKER_FUNCTION && received != 0) {
         int16_t samples[AUDIO_SPEAKER_PACKET_BYTES / sizeof(int16_t)];
         const size_t bytes = tu_fifo_peek_n(tud_audio_n_get_ep_out_ff(func_id), samples, sizeof(samples));
@@ -183,20 +205,66 @@ bool tud_audio_rx_done_post_read_cb(uint8_t rhport, uint16_t received, uint8_t f
             }
         }
     }
+}
+
+#if TUSB_VERSION_NUMBER >= 1800
+bool tud_audio_tx_done_isr(uint8_t rhport, uint16_t n_bytes_sent, uint8_t func_id,
+                           uint8_t ep_in, uint8_t cur_alt_setting)
+{
+    (void)rhport;
+    (void)n_bytes_sent;
+    (void)func_id;
+    (void)ep_in;
+    (void)cur_alt_setting;
+    return write_microphone_packet();
+}
+
+bool tud_audio_rx_done_isr(uint8_t rhport, uint16_t n_bytes_received, uint8_t func_id,
+                           uint8_t ep_out, uint8_t cur_alt_setting)
+{
+    (void)rhport;
+    (void)ep_out;
+    (void)cur_alt_setting;
+    record_speaker_activity(func_id, n_bytes_received);
     return true;
 }
+#else
+bool tud_audio_tx_done_pre_load_cb(uint8_t rhport, uint8_t func_id,
+                                  uint8_t ep_in, uint8_t alt)
+{
+    (void)rhport;
+    (void)func_id;
+    (void)ep_in;
+    (void)alt;
+    return write_microphone_packet();
+}
+
+bool tud_audio_rx_done_post_read_cb(uint8_t rhport, uint16_t received, uint8_t func_id,
+                                   uint8_t ep_out, uint8_t alt)
+{
+    (void)rhport;
+    (void)ep_out;
+    (void)alt;
+    record_speaker_activity(func_id, received);
+    return true;
+}
+#endif
 
 bool tud_audio_set_itf_cb(uint8_t rhport, const tusb_control_request_t *request)
 {
     (void)rhport;
     if (request->wIndex == USB_MIC_INTERFACE) {
         const bool active = request->wValue == 1;
+        reset_mic_frame();
         if (usb_microphone_source_ready(AUDIO_SOURCE_SPEAKER)) {
             tud_audio_n_clear_ep_out_ff(USB_SPEAKER_FUNCTION);
             speaker_mic_active = active;
         } else {
             audio_stream_usb(active);
         }
+#if TUSB_VERSION_NUMBER >= 1800
+        if (active) write_microphone_packet();
+#endif
     }
     return true;
 }
@@ -205,6 +273,7 @@ bool tud_audio_set_itf_close_EP_cb(uint8_t rhport, const tusb_control_request_t 
 {
     (void)rhport;
     if (request->wIndex == USB_MIC_INTERFACE) {
+        reset_mic_frame();
         speaker_mic_active = false;
         audio_stream_usb(false);
     }
@@ -213,6 +282,7 @@ bool tud_audio_set_itf_close_EP_cb(uint8_t rhport, const tusb_control_request_t 
 
 void tud_umount_cb(void)
 {
+    reset_mic_frame();
     speaker_mic_active = false;
     atomic_store(&speaker_audio_at_ms, 0);
     if (usb_microphone_rate()) audio_stream_set_connected(AUDIO_SOURCE_USB, false);
@@ -223,6 +293,7 @@ void tud_umount_cb(void)
 void tud_suspend_cb(bool remote_wakeup)
 {
     (void)remote_wakeup;
+    reset_mic_frame();
     if (usb_microphone_rate()) audio_stream_set_connected(AUDIO_SOURCE_USB, false);
     atomic_store(&speaker_audio_at_ms, 0);
     if (usb_microphone_source_ready(AUDIO_SOURCE_SPEAKER)) {

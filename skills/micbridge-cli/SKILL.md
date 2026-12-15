@@ -60,6 +60,7 @@ MicBridge 将电脑上的音频送到开发板，再从开发板的原生 USB �
 ## 刷固件
 
 - ESP32-S3 使用 `micbridge flash esp32s3 --port 串口节点`，要求 PATH 中有 esptool v5。手动进入下载模式后可加 `--manual-boot`。
+- Maple ESP32-S31 Alef 连接开发板的 UART 口后使用 `micbridge flash esp32s31 --port 串口节点`，要求 PATH 中有 esptool v5.6+。
 - StickS3 用 USB-C 数据线连接，长按电源键直到绿色 LED 闪烁，松开后运行 `micbridge flash sticks3 --port 串口节点`，同样需要 esptool v5。
 - Pico 进入 BOOTSEL 后使用 `micbridge flash pico`，要求 PATH 中有 picotool。
 - 加 `--source web/dist` 使用本地构建。加 `--erase-flash` 清空设备内的离线音频和设置。

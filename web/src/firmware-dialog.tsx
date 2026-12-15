@@ -24,9 +24,12 @@ export function FirmwareButton({ disabled, versions }: {
   const usb = window.isSecureContext ? navigator.usb : undefined;
   const pico = board === "pico";
   const sticks3 = board === "sticks3";
+  const esp32s31 = board === "esp32s31";
   const supported = pico ? Boolean(usb) : Boolean(serial);
   const busy = state.phase !== "idle" && state.phase !== "success" && state.phase !== "error";
-  const version = pico ? versions?.pico?.version : sticks3 ? versions?.sticks3?.version : versions?.version;
+  const version = pico ? versions?.pico?.version :
+    sticks3 ? versions?.sticks3?.version :
+    esp32s31 ? versions?.esp32s31?.version : versions?.version;
   const versionStatus = versions === undefined ? messages.flash.versionLoading : messages.flash.versionUnavailable;
   const bundledVersionLabel = versions ? `v${versions.version}` : versionStatus;
 
@@ -113,11 +116,12 @@ export function FirmwareButton({ disabled, versions }: {
           <select id="firmware-board" aria-label={messages.flash.boardLabel} className="min-h-11 w-full rounded-lg border border-border bg-background px-3 text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             value={board} disabled={busy} onChange={event => {
           const value = event.currentTarget.value;
-          setBoard(value === "pico" || value === "sticks3" ? value : "esp32");
+          setBoard(value === "pico" || value === "sticks3" || value === "esp32s31" ? value : "esp32");
           setState({ phase: "idle" });
           setEraseAll(false);
         }}>
             <option value="esp32">{messages.flash.esp32BoardOption}</option>
+            <option value="esp32s31">{messages.flash.esp32s31BoardOption}</option>
             <option value="sticks3">{messages.flash.sticks3BoardOption}</option>
             <option value="pico">{messages.flash.picoBoardOption}</option>
           </select>
@@ -125,7 +129,7 @@ export function FirmwareButton({ disabled, versions }: {
         <div className="mt-4">
             <DialogDescription className="mt-4 text-sm leading-relaxed text-muted-foreground sm:text-base">
               {pico ? `${messages.flash.picoBootsel}${usb ? "" : ` ${messages.flash.picoBrowser}`}` :
-                serial ? (sticks3 ? messages.flash.sticks3Boot : messages.flash.cable) : messages.flash.browser}
+                serial ? (sticks3 ? messages.flash.sticks3Boot : esp32s31 ? messages.flash.esp32s31Boot : messages.flash.cable) : messages.flash.browser}
             </DialogDescription>
             {board === "esp32" && <img className="connection-illustration mx-auto mt-6 block sm:mt-8" src="/illustrations/firmware-flash.webp"
               width="2172" height="724" alt={messages.flash.illustrationAlt} />}

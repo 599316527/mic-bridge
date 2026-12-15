@@ -83,6 +83,7 @@ func TestFlashingUsesPackagedImages(t *testing.T) {
 printf '%s %s\n' "${0##*/}" "$*" >> "$MICBRIDGE_QA_FLASH_LOG"
 case "$*" in
   *"--port fixture-sticks3 "*flash-id*) printf 'ESP32-S3-PICO-1 (LGA56)\nEmbedded PSRAM 8MB\nDetected flash size: 8MB\n' ;;
+  *"--port fixture-s31 "*flash-id*) printf 'Chip type: ESP32-S31 (revision v0.0)\nDetected flash size: 16MB\n' ;;
   *flash-id*) printf 'Embedded PSRAM 8MB\nDetected flash size: 16MB\n' ;;
 esac
 `
@@ -93,6 +94,7 @@ esac
 	}
 	for _, args := range [][]string{
 		{"esp32s3", "--port", "fixture-port", "--manual-boot"},
+		{"esp32s31", "--port", "fixture-s31"},
 		{"sticks3", "--port", "fixture-sticks3"},
 		{"pico", "--boot-serial", "fixture-board"},
 	} {
@@ -111,6 +113,13 @@ esac
 	if err := wrongBoard.Execute(); err == nil || !strings.Contains(err.Error(), "expected a sticks3 board") {
 		t.Fatalf("expected StickS3 to reject the 16 MB board, got %v", err)
 	}
+	wrongS31 := flashCommand()
+	wrongS31.SetOut(io.Discard)
+	wrongS31.SetErr(io.Discard)
+	wrongS31.SetArgs([]string{"esp32s31", "--port", "fixture-port", "--source", source})
+	if err := wrongS31.Execute(); err == nil || !strings.Contains(err.Error(), "expected an esp32s31 board") {
+		t.Fatalf("expected ESP32-S31 to reject an ESP32-S3 board, got %v", err)
+	}
 	data, err := os.ReadFile(calls)
 	if err != nil {
 		t.Fatal(err)
@@ -118,6 +127,8 @@ esac
 	commands := string(data)
 	for _, want := range []string{"esptool --chip esp32s3 --port fixture-port --before no-reset --after no-reset flash-id",
 		"write-flash --flash-size 16MB --flash-mode dio --flash-freq 80m --erase-all",
+		"esptool --chip esp32s31 --port fixture-s31 --before default-reset --after no-reset flash-id",
+		"esptool --chip esp32s31 --port fixture-s31 --before default-reset --after hard-reset --baud 460800 write-flash --flash-size 16MB --flash-mode dio --flash-freq 80m --erase-all 0x2000",
 		"esptool --chip esp32s3 --port fixture-sticks3 --before usb-reset --after no-reset flash-id",
 		"--port fixture-sticks3 --before usb-reset --after watchdog-reset --baud 115200 write-flash --flash-size 8MB --flash-mode dio --flash-freq 80m --erase-all",
 		"picotool erase --all --vid 0x2e8a --pid 0x0003 --ser fixture-board",
@@ -126,7 +137,7 @@ esac
 			t.Fatalf("expected %q in %s", want, commands)
 		}
 	}
-	if strings.Count(commands, "write-flash") != 2 {
+	if strings.Count(commands, "write-flash") != 3 {
 		t.Fatalf("unexpected serial writes after rejecting the wrong board: %s", commands)
 	}
 }

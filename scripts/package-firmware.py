@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 build = Path("build")
 esp_builds = {
     "esp32s3": (build, "16MB", "firmware.json"),
+    "esp32s31": (build / "esp32s31", "16MB", "firmware-esp32s31.json"),
     "sticks3": (build / "sticks3", "8MB", "firmware-sticks3.json"),
 }
 esp_firmware = {}
@@ -38,9 +39,13 @@ pico_version = next(
     if line.startswith("CMAKE_PROJECT_VERSION:STATIC=")
 )
 version = esp_firmware["esp32s3"]["version"]
+esp32s31_version = esp_firmware["esp32s31"]["version"]
 sticks3_version = esp_firmware["sticks3"]["version"]
-if version != sticks3_version or version != pico_version:
-    raise SystemExit(f"Firmware version mismatch: ESP32-S3 {version}, StickS3 {sticks3_version}, Pico {pico_version}")
+if version != esp32s31_version or version != sticks3_version or version != pico_version:
+    raise SystemExit(
+        f"Firmware version mismatch: ESP32-S3 {version}, ESP32-S31 {esp32s31_version}, "
+        f"StickS3 {sticks3_version}, Pico {pico_version}"
+    )
 
 web = Path("web/dist")
 release = build / f"release-v{version}"
@@ -51,7 +56,7 @@ with TemporaryDirectory(dir=web) as directory:
         (staged / filename).write_text(json.dumps(esp_firmware[board], separators=(",", ":")))
         merged = staged / f"micbridge-firmware-{board}-v{version}.bin"
         subprocess.run(
-            [sys.executable, "-m", "esptool", "--chip", "esp32s3", "merge_bin",
+            [sys.executable, "-m", "esptool", "--chip", esp_firmware[board]["chip"], "merge-bin",
              "-o", str(merged.resolve()), "@flash_args"],
             cwd=build_dir, check=True,
         )
@@ -61,6 +66,7 @@ with TemporaryDirectory(dir=web) as directory:
     metadata = staged / "firmware-version.json"
     versions = {
         "version": version,
+        "esp32s31": {"version": esp32s31_version},
         "sticks3": {"version": sticks3_version},
         "pico": {"version": pico_version, "sha256": sha256(pico).hexdigest()},
     }

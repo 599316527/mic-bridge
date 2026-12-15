@@ -24,9 +24,10 @@ import (
 const publicFirmware = "https://micbridge.pages.dev"
 
 type firmwareCatalog struct {
-	Version string
-	StickS3 *struct{ Version string }
-	Pico    struct{ Version, SHA256 string }
+	Version  string
+	ESP32S31 *struct{ Version string } `json:"esp32s31"`
+	StickS3  *struct{ Version string }
+	Pico     struct{ Version, SHA256 string }
 }
 
 type espImage struct {
@@ -89,6 +90,7 @@ func readFirmwareCatalog(ctx context.Context, source string) (firmwareCatalog, e
 		return catalog, err
 	}
 	if _, valid := versionParts(catalog.Version); !valid || catalog.Pico.Version != catalog.Version || len(catalog.Pico.SHA256) != 64 ||
+		(catalog.ESP32S31 != nil && catalog.ESP32S31.Version != catalog.Version) ||
 		(catalog.StickS3 != nil && catalog.StickS3.Version != catalog.Version) {
 		return catalog, errors.New("invalid firmware catalog")
 	}
@@ -115,7 +117,7 @@ func validatePicoImage(uf2 []byte) error {
 	return nil
 }
 
-func readESPImage(ctx context.Context, source, version, filename string, flashMB uint32) (espImage, error) {
+func readESPImage(ctx context.Context, source, version, filename, chip string, flashMB uint32) (espImage, error) {
 	var img espImage
 	data, err := getFirmwareFile(ctx, source, filename, 22*1024*1024)
 	if err != nil {
@@ -124,14 +126,20 @@ func readESPImage(ctx context.Context, source, version, filename string, flashMB
 	if err := json.Unmarshal(data, &img); err != nil {
 		return img, err
 	}
-	if img.Version != version || img.Chip != "esp32s3" || img.Size != fmt.Sprintf("%dMB", flashMB) ||
+	label := "ESP32-S3"
+	bootloaderOffset := uint32(0)
+	if chip == "esp32s31" {
+		label = "ESP32-S31"
+		bootloaderOffset = 0x2000
+	}
+	if img.Version != version || img.Chip != chip || img.Size != fmt.Sprintf("%dMB", flashMB) ||
 		img.Mode != "dio" || img.Frequency != "80m" || len(img.Parts) != 3 {
-		return img, errors.New("unexpected ESP32-S3 firmware manifest")
+		return img, fmt.Errorf("unexpected %s firmware manifest", label)
 	}
 	for i, part := range img.Parts {
-		offsets := [...]uint32{0, 0x8000, 0x10000, flashMB * 1024 * 1024}
+		offsets := [...]uint32{bootloaderOffset, 0x8000, 0x10000, flashMB * 1024 * 1024}
 		if part.Address != offsets[i] || len(part.Data) == 0 || uint32(len(part.Data)) > offsets[i+1]-part.Address {
-			return img, errors.New("unexpected ESP32-S3 firmware partition")
+			return img, fmt.Errorf("unexpected %s firmware partition", label)
 		}
 	}
 	return img, nil
@@ -140,11 +148,11 @@ func readESPImage(ctx context.Context, source, version, filename string, flashMB
 func flashCommand() *cobra.Command {
 	var source, port, bootSerial string
 	var erase, manual bool
-	cmd := &cobra.Command{Use: "flash <esp32s3|sticks3|pico>", Short: "Verify and flash the same firmware as the web app", Args: cobra.ExactArgs(1),
+	cmd := &cobra.Command{Use: "flash <esp32s3|esp32s31|sticks3|pico>", Short: "Verify and flash the same firmware as the web app", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			board := args[0]
-			if board != "esp32s3" && board != "sticks3" && board != "pico" {
-				return errors.New("choose esp32s3, sticks3, or pico")
+			if board != "esp32s3" && board != "esp32s31" && board != "sticks3" && board != "pico" {
+				return errors.New("choose esp32s3, esp32s31, sticks3, or pico")
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
 			catalog, err := readFirmwareCatalog(ctx, source)
@@ -163,6 +171,9 @@ func flashCommand() *cobra.Command {
 				if port == "" || bootSerial != "" {
 					return fmt.Errorf("specify the %s serial port with --port", board)
 				}
+				if board == "esp32s31" && catalog.ESP32S31 == nil {
+					return errors.New("ESP32-S31 firmware is unavailable from this source")
+				}
 				if board == "sticks3" && catalog.StickS3 == nil {
 					return errors.New("StickS3 firmware is unavailable from this source")
 				}
@@ -170,10 +181,10 @@ func flashCommand() *cobra.Command {
 			}
 		}}
 	cmd.Flags().StringVar(&source, "source", publicFirmware, "Firmware directory or URL")
-	cmd.Flags().StringVar(&port, "port", "", "ESP32-S3 serial port")
+	cmd.Flags().StringVar(&port, "port", "", "ESP32 serial port")
 	cmd.Flags().StringVar(&bootSerial, "boot-serial", "", "Pico BOOTSEL serial number")
 	cmd.Flags().BoolVar(&erase, "erase-flash", false, "Erase all device settings and offline audio before flashing")
-	cmd.Flags().BoolVar(&manual, "manual-boot", false, "Skip ESP32-S3 automatic bootloader entry")
+	cmd.Flags().BoolVar(&manual, "manual-boot", false, "Skip ESP32 automatic bootloader entry")
 	return cmd
 }
 
@@ -221,11 +232,14 @@ var espFlashSize = regexp.MustCompile(`(?i)detected flash size:\s*(\d+)\s*mb\b`)
 func flashESP(cmd *cobra.Command, source, board, version, port string, erase, manual bool) error {
 	tool, err := exec.LookPath("esptool")
 	if err != nil {
-		return errors.New("install esptool v5 and add it to PATH to flash an ESP32-S3")
+		return errors.New("install esptool v5 and add it to PATH to flash an ESP32 board")
 	}
-	filename, flashMB := "firmware.json", uint32(16)
+	chip, filename, flashMB := "esp32s3", "firmware.json", uint32(16)
 	before, after, baud := "default-reset", "hard-reset", "460800"
-	if board == "sticks3" {
+	switch board {
+	case "esp32s31":
+		chip, filename = "esp32s31", "firmware-esp32s31.json"
+	case "sticks3":
 		filename, flashMB = "firmware-sticks3.json", 8
 		before, after, baud = "usb-reset", "watchdog-reset", "115200"
 	}
@@ -233,7 +247,7 @@ func flashESP(cmd *cobra.Command, source, board, version, port string, erase, ma
 		before, baud = "no-reset", "115200"
 	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
-	img, err := readESPImage(ctx, source, version, filename, flashMB)
+	img, err := readESPImage(ctx, source, version, filename, chip, flashMB)
 	cancel()
 	if err != nil {
 		return err
@@ -243,14 +257,18 @@ func flashESP(cmd *cobra.Command, source, board, version, port string, erase, ma
 		return err
 	}
 	defer os.RemoveAll(dir)
-	base := []string{"--chip", "esp32s3", "--port", port, "--before", before}
+	base := []string{"--chip", chip, "--port", port, "--before", before}
 	args := append(append([]string{}, base...), "--after", "no-reset", "flash-id")
 	probe, err := exec.CommandContext(cmd.Context(), tool, args...).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("identify ESP32-S3: %w\n%s", err, strings.TrimSpace(string(probe)))
+		return fmt.Errorf("identify %s: %w\n%s", board, err, strings.TrimSpace(string(probe)))
 	}
 	flashSize := espFlashSize.FindStringSubmatch(string(probe))
-	if !espPSRAM.Match(probe) || len(flashSize) == 0 || flashSize[1]+"MB" != img.Size ||
+	if board == "esp32s31" {
+		if !strings.Contains(string(probe), "ESP32-S31") || len(flashSize) == 0 || flashSize[1]+"MB" != img.Size {
+			return fmt.Errorf("expected an %s board with %d MB flash", board, flashMB)
+		}
+	} else if !espPSRAM.Match(probe) || len(flashSize) == 0 || flashSize[1]+"MB" != img.Size ||
 		(board == "sticks3" && !strings.Contains(string(probe), "ESP32-S3-PICO-1")) {
 		return fmt.Errorf("expected a %s board with %d MB flash and 8 MB embedded PSRAM", board, flashMB)
 	}

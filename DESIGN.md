@@ -39,8 +39,9 @@ Primary action: connect MicBridge, then add audio or play the prepared playlist.
 Show track name, duration, reorder handle and the current track waveform. Put the loop switch in the settings popover. Show connection and recovery actions in the banner.
 
 The footer's flash button opens a dialog with a board selector and the selected
-firmware version. YD-ESP32-S3 shows its COM-port illustration, StickS3 shows
-download-mode instructions, and Pico shows BOOTSEL instructions. The dialog opens
+firmware version. YD-ESP32-S3 shows its COM-port illustration, Maple ESP32-S31 Alef
+shows UART-port instructions, StickS3 shows download-mode instructions, and Pico
+shows BOOTSEL instructions. The dialog opens
 the browser's serial or USB picker and shows the current stage, progress, result,
 and retry action.
 

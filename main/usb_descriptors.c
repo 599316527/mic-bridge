@@ -99,32 +99,85 @@ const uint8_t *tud_descriptor_device_cb(void)
     return (const uint8_t *)&device;
 }
 
-const uint8_t *tud_descriptor_configuration_cb(uint8_t index)
+static uint8_t *build_configuration(uint8_t *desc, uint8_t descriptor_type, bool high_speed)
 {
-    (void)index;
     const uint8_t channels = usb_microphone_channels();
     const uint8_t channel_map = channels == 2 ? AUDIO_CHANNEL_CONFIG_FRONT_LEFT | AUDIO_CHANNEL_CONFIG_FRONT_RIGHT : 0;
+    const uint32_t packets_per_sec = high_speed ? 8000u : 1000u;
+    const uint16_t mic_packet_size = (uint16_t)(usb_microphone_rate() * channels * 2u / packets_per_sec);
+    const uint16_t bulk_max_packet = high_speed ? USB_AUDIO_LINK_HS_MAX_PACKET : USB_AUDIO_LINK_MAX_PACKET;
     const size_t input_terminal = TUD_CONFIG_DESC_LEN + TUD_AUDIO_DESC_IAD_LEN + TUD_AUDIO_DESC_STD_AC_LEN +
         TUD_AUDIO_DESC_CS_AC_LEN + TUD_AUDIO_DESC_CLK_SRC_LEN;
     const size_t streaming = input_terminal + TUD_AUDIO_DESC_INPUT_TERM_LEN + TUD_AUDIO_DESC_OUTPUT_TERM_LEN +
         2 * TUD_AUDIO_DESC_STD_AS_INT_LEN;
-    configuration[input_terminal + offsetof(audio_desc_input_terminal_t, bNrChannels)] = channels;
-    configuration[input_terminal + offsetof(audio_desc_input_terminal_t, bmChannelConfig)] = channel_map;
-    configuration[streaming + offsetof(audio_desc_cs_as_interface_t, bNrChannels)] = channels;
-    configuration[streaming + offsetof(audio_desc_cs_as_interface_t, bmChannelConfig)] = channel_map;
-    const size_t packet_size_offset = TUD_CONFIG_DESC_LEN + MIC_DESCRIPTOR_BYTES -
-        TUD_AUDIO_DESC_CS_AS_ISO_EP_LEN - TUD_AUDIO_DESC_STD_AS_ISO_EP_LEN + 4;
-    configuration[packet_size_offset] = usb_microphone_rate() * channels * 2u / 1000u;
+    desc[1] = descriptor_type;
+    desc[input_terminal + offsetof(audio_desc_input_terminal_t, bNrChannels)] = channels;
+    desc[input_terminal + offsetof(audio_desc_input_terminal_t, bmChannelConfig)] = channel_map;
+    desc[streaming + offsetof(audio_desc_cs_as_interface_t, bNrChannels)] = channels;
+    desc[streaming + offsetof(audio_desc_cs_as_interface_t, bmChannelConfig)] = channel_map;
+    const size_t mic_ep_offset = TUD_CONFIG_DESC_LEN + MIC_DESCRIPTOR_BYTES -
+        TUD_AUDIO_DESC_CS_AS_ISO_EP_LEN - TUD_AUDIO_DESC_STD_AS_ISO_EP_LEN;
+    desc[mic_ep_offset + 4] = TU_U16_LOW(mic_packet_size);
+    desc[mic_ep_offset + 5] = TU_U16_HIGH(mic_packet_size);
+    desc[mic_ep_offset + 6] = 1;
+    const size_t vendor_ep_offset = TUD_CONFIG_DESC_LEN + MIC_DESCRIPTOR_BYTES + 9;
+    desc[vendor_ep_offset + 4] = TU_U16_LOW(bulk_max_packet);
+    desc[vendor_ep_offset + 5] = TU_U16_HIGH(bulk_max_packet);
 #ifdef ESP_PLATFORM
+    const uint16_t speaker_packet_size = high_speed ? (AUDIO_SPEAKER_PACKET_BYTES / 8u) : AUDIO_SPEAKER_PACKET_BYTES;
+    const size_t speaker_ep_offset = CONFIG_TOTAL_BYTES + SPEAKER_DESCRIPTOR_BYTES -
+        TUD_AUDIO_DESC_CS_AS_ISO_EP_LEN - TUD_AUDIO_DESC_STD_AS_ISO_EP_LEN;
+    desc[speaker_ep_offset + 4] = TU_U16_LOW(speaker_packet_size);
+    desc[speaker_ep_offset + 5] = TU_U16_HIGH(speaker_packet_size);
+    desc[speaker_ep_offset + 6] = 1;
     // Keep the WebUSB interface number fixed and expose the tail only in speaker mode.
     const bool speaker = usb_microphone_source_ready(AUDIO_SOURCE_SPEAKER);
     const uint16_t total = speaker ? sizeof(configuration) : CONFIG_TOTAL_BYTES;
-    configuration[2] = TU_U16_LOW(total);
-    configuration[3] = TU_U16_HIGH(total);
-    configuration[4] = speaker ? 5 : 3;
+    desc[2] = TU_U16_LOW(total);
+    desc[3] = TU_U16_HIGH(total);
+    desc[4] = speaker ? 5 : 3;
 #endif
-    return configuration;
+    return desc;
 }
+
+const uint8_t *tud_descriptor_configuration_cb(uint8_t index)
+{
+    (void)index;
+#if TUD_OPT_HIGH_SPEED
+    return build_configuration(configuration, TUSB_DESC_CONFIGURATION, tud_speed_get() == TUSB_SPEED_HIGH);
+#else
+    return build_configuration(configuration, TUSB_DESC_CONFIGURATION, false);
+#endif
+}
+
+#if TUD_OPT_HIGH_SPEED
+static const tusb_desc_device_qualifier_t device_qualifier = {
+    .bLength = sizeof(tusb_desc_device_qualifier_t),
+    .bDescriptorType = TUSB_DESC_DEVICE_QUALIFIER,
+    .bcdUSB = 0x0210,
+    .bDeviceClass = TUSB_CLASS_MISC,
+    .bDeviceSubClass = MISC_SUBCLASS_COMMON,
+    .bDeviceProtocol = MISC_PROTOCOL_IAD,
+    .bMaxPacketSize0 = 64,
+    .bNumConfigurations = 1,
+    .bReserved = 0,
+};
+
+static uint8_t other_speed_configuration[sizeof(configuration)];
+
+const uint8_t *tud_descriptor_device_qualifier_cb(void)
+{
+    return (const uint8_t *)&device_qualifier;
+}
+
+const uint8_t *tud_descriptor_other_speed_configuration_cb(uint8_t index)
+{
+    (void)index;
+    memcpy(other_speed_configuration, configuration, sizeof(configuration));
+    return build_configuration(other_speed_configuration, TUSB_DESC_OTHER_SPEED_CONFIG,
+                               tud_speed_get() != TUSB_SPEED_HIGH);
+}
+#endif
 
 const uint16_t *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
 {

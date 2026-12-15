@@ -448,13 +448,13 @@ void audio_stream_clock(void)
 void audio_stream_usb_read(uint8_t *output, size_t size)
 {
     memset(output, 0, size);
-    portENTER_CRITICAL(&usb_queue_mux);
+    portENTER_CRITICAL_ISR(&usb_queue_mux);
     if (usb_packet_count > 0) {
         memcpy(output, usb_packets[usb_packet_read], size);
         usb_packet_read = (usb_packet_read + 1) % 8;
         usb_packet_count--;
     }
-    portEXIT_CRITICAL(&usb_queue_mux);
+    portEXIT_CRITICAL_ISR(&usb_queue_mux);
 #if CONFIG_MICBRIDGE_STICKS3
     const int32_t volume_quarters = atomic_load(&mic_volume);
     if (volume_quarters == STICKS3_MIC_VOLUME_100) return;

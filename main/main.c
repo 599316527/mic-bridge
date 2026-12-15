@@ -20,6 +20,8 @@
 #include "usb_microphone.h"
 #if CONFIG_MICBRIDGE_STICKS3
 #include "sticks3_display.h"
+#elif CONFIG_IDF_TARGET_ESP32S31
+#include "s31_display.h"
 #endif
 
 static const char *TAG = "micbridge";
@@ -75,14 +77,47 @@ static uint32_t breathing_level(uint32_t elapsed_ms)
     return 1 + (LED_BRIGHT - 1) * fade / 1000;
 }
 
-static uint32_t status_led_color(led_mode_t mode, uint32_t elapsed_ms)
+static uint32_t mic_led_color(led_mode_t mode, uint32_t elapsed_ms, uint32_t now_ms)
+{
+    (void)now_ms;
+    uint32_t red = 0;
+    uint32_t green = 0;
+    uint32_t blue = 0;
+
+    if (mode == LED_OFFLINE_PLAYING) {
+        red = green = breathing_level(elapsed_ms);
+    } else if (mode == LED_STREAMING) {
+        green = breathing_level(elapsed_ms);
+    } else if (mode == LED_CONNECTED && device_usb_mic_enabled()) {
+        green = LED_DIM;
+    }
+
+    if (device_bt_mic_enabled()) {
+#if CONFIG_IDF_TARGET_ESP32S31
+        if (!bt_mic_is_connected()) {
+            blue = (now_ms % 500 < 250) ? LED_BRIGHT : 0;
+        } else if (bt_mic_audio_active()) {
+            const bool breathing = mode == LED_STREAMING || mode == LED_OFFLINE_PLAYING;
+            blue = breathing_level(breathing ? elapsed_ms : now_ms);
+        } else {
+            blue = LED_DIM;
+        }
+#endif
+    }
+
+    return (red << 16) | (green << 8) | blue;
+}
+
+static uint32_t status_led_color(led_mode_t mode, uint32_t elapsed_ms, uint32_t now_ms)
 {
     switch (mode) {
-    case LED_CONNECTED: return LED_DIM << 8;
+    case LED_OFF:
+    case LED_CONNECTED:
+    case LED_STREAMING:
+    case LED_OFFLINE_PLAYING:
+        return mic_led_color(mode, elapsed_ms, now_ms);
     case LED_SPEAKER: return purple(LED_DIM);
     case LED_SPEAKER_AUDIO: return purple(breathing_level(elapsed_ms));
-    case LED_STREAMING: return breathing_level(elapsed_ms) << 8;
-    case LED_OFFLINE_PLAYING: return breathing_level(elapsed_ms) * 0x010100u;
     case LED_LINK_LOST: {
         const uint32_t phase = elapsed_ms % 2500;
         if (phase >= 2000) return 0;
@@ -90,7 +125,6 @@ static uint32_t status_led_color(led_mode_t mode, uint32_t elapsed_ms)
         const uint32_t level = edge < 250 ? 1 + (LED_BRIGHT - 1) * edge / 250 : LED_BRIGHT;
         return level << 16;
     }
-    case LED_OFF: return 0;
     }
     return 0;
 }
@@ -107,6 +141,12 @@ void app_main(void)
              identity->serial, identity->bluetooth_name, identity->microphone_name);
     ESP_LOGI(TAG, "Flash: %" PRIu32 " MB | PSRAM: %zu MB",
              flash_bytes / (1024 * 1024), esp_psram_get_size() / (1024 * 1024));
+#if CONFIG_IDF_TARGET_ESP32S31
+    ESP_LOGI(TAG, "Mic mode: USB=%s | Classic BT=%s | BLE control=%s",
+             device_usb_mic_enabled() ? "on" : "off",
+             device_bt_mic_enabled() ? "on" : "off",
+             device_bt_mic_enabled() ? "off" : "on");
+#endif
 
     led_strip_handle_t strip = NULL;
     if (!sticks3) {
@@ -135,6 +175,8 @@ void app_main(void)
     ESP_ERROR_CHECK(ble_audio_init());
 #if CONFIG_MICBRIDGE_STICKS3
     ESP_ERROR_CHECK(sticks3_display_start());
+#elif CONFIG_IDF_TARGET_ESP32S31
+    ESP_ERROR_CHECK(s31_display_start());
 #endif
     ESP_LOGI(TAG, "USB microphone ready: 16 kHz via Bluetooth or 48 kHz via USB; PSRAM buffer: 4 MB");
     stream_state_t previous = STREAM_IDLE;
@@ -171,7 +213,7 @@ void app_main(void)
             }
         }
         button_sample = pressed;
-        if (!sticks3 && pressed && pressed_at >= 0 && now - pressed_at >= BOOT_HOLD_MS) {
+        if (!sticks3 && device_usb_mic_enabled() && pressed && pressed_at >= 0 && now - pressed_at >= BOOT_HOLD_MS) {
             pressed_at = -1;
             show_white_until = 0;
             const bool speaker = audio_stream_toggle_speaker() == AUDIO_SOURCE_SPEAKER;
@@ -192,7 +234,7 @@ void app_main(void)
             mode = next_mode;
             mode_started_at = now;
         }
-        uint32_t color = status_led_color(mode, now - mode_started_at);
+        uint32_t color = status_led_color(mode, now - mode_started_at, (uint32_t)now);
         if (status.source == AUDIO_SOURCE_SPEAKER && now - speaker_flash_at < 900) {
             color = (now - speaker_flash_at) % 300 < 150 ? purple(LED_BRIGHT) : 0;
         }

@@ -1,5 +1,5 @@
 import { chooseDevice, connect, DeviceSelectionCancelled, IncompatibleFirmware } from "./api";
-import type { AudioConnection, ConnectionKind, ConnectionTarget } from "./api";
+import type { AudioConnection, ConnectionKind, ConnectionTarget, MicMode } from "./api";
 import { deviceNamePrefix } from "./device-name";
 import { feedback } from "./feedback";
 import { messages } from "./i18n";
@@ -25,6 +25,7 @@ export type Device = {
   readonly channels: AudioChannels | undefined;
   readonly pairingCode?: string | undefined;
   readonly pairingRequest?: number;
+  readonly micMode?: MicMode | undefined;
 };
 
 export type DeviceState = {
@@ -111,6 +112,7 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
         supportsChannels: link.supportsChannels, channels: link.channels,
         supportsStorage: !!link.offline,
         pairingCode: link.pairingCode, pairingRequest: 0,
+        micMode: link.micMode,
       };
       publish();
     } catch (error) {
@@ -263,6 +265,16 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
     publish();
   }
 
+  async function setMicMode(id: string, mode: MicMode): Promise<void> {
+    const entry = entries.get(id);
+    const link = entry?.connection;
+    if (!entry || !link?.setMicMode) throw new LocalizedError(messages.deviceMicMode.unavailable);
+    const saved = await link.setMicMode(mode);
+    if (entries.get(id) !== entry || entry.connection !== link) return;
+    entry.device = { ...entry.device, micMode: saved };
+    publish();
+  }
+
   async function restart(id: string): Promise<boolean> {
     const entry = entries.get(id);
     const link = entry?.connection;
@@ -290,7 +302,7 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
   }
 
   return {
-    add, remove, rename, restart, setFormat, setPairingCode,
+    add, remove, rename, restart, setFormat, setPairingCode, setMicMode,
     connection: (id: string) => entries.get(id)?.connection,
     reconnect(id: string, pairingCode?: string) {
       const entry = entries.get(id);

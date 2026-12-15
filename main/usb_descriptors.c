@@ -89,6 +89,19 @@ _Static_assert(sizeof(configuration) == CONFIG_TOTAL_BYTES,
                "USB configuration length mismatch");
 #endif
 
+#if CONFIG_IDF_TARGET_ESP32S31
+#define VENDOR_ONLY_CONFIG_BYTES (TUD_CONFIG_DESC_LEN + 9 + 7)
+static uint8_t vendor_only_configuration[] = {
+    TUD_CONFIG_DESCRIPTOR(1, 1, 0, VENDOR_ONLY_CONFIG_BYTES, 0, 250),
+    9, TUSB_DESC_INTERFACE, 0, 0, 1, TUSB_CLASS_VENDOR_SPECIFIC,
+        USB_AUDIO_LINK_SUBCLASS, USB_AUDIO_LINK_PROTOCOL, 4,
+    7, TUSB_DESC_ENDPOINT, USB_AUDIO_LINK_OUT, TUSB_XFER_BULK,
+        U16_TO_U8S_LE(USB_AUDIO_LINK_MAX_PACKET), 0,
+};
+_Static_assert(sizeof(vendor_only_configuration) == VENDOR_ONLY_CONFIG_BYTES,
+               "USB vendor-only configuration length mismatch");
+#endif
+
 const uint8_t *tud_descriptor_device_cb(void)
 {
     const audio_source_t source = usb_microphone_source();
@@ -96,6 +109,17 @@ const uint8_t *tud_descriptor_device_cb(void)
     const uint8_t rate_index = rate == 48000 ? 3 : rate == 32000 ? 2 : rate == 24000 ? 1 : 0;
     const uint16_t version = usb_microphone_channels() == 2 ? 0x0130 : 0x0120;
     device.bcdDevice = version + (source == AUDIO_SOURCE_SPEAKER ? 8 : 4 * source + rate_index);
+#if CONFIG_IDF_TARGET_ESP32S31
+    if (!device_usb_mic_enabled()) {
+        device.bDeviceClass = 0;
+        device.bDeviceSubClass = 0;
+        device.bDeviceProtocol = 0;
+    } else {
+        device.bDeviceClass = TUSB_CLASS_MISC;
+        device.bDeviceSubClass = MISC_SUBCLASS_COMMON;
+        device.bDeviceProtocol = MISC_PROTOCOL_IAD;
+    }
+#endif
     return (const uint8_t *)&device;
 }
 
@@ -140,18 +164,36 @@ static uint8_t *build_configuration(uint8_t *desc, uint8_t descriptor_type, bool
     return desc;
 }
 
+#if CONFIG_IDF_TARGET_ESP32S31
+static uint8_t *build_vendor_only_configuration(uint8_t *desc, uint8_t descriptor_type, bool high_speed)
+{
+    const uint16_t bulk_max_packet = high_speed ? USB_AUDIO_LINK_HS_MAX_PACKET : USB_AUDIO_LINK_MAX_PACKET;
+    desc[1] = descriptor_type;
+    const size_t vendor_ep_offset = TUD_CONFIG_DESC_LEN + 9;
+    desc[vendor_ep_offset + 4] = TU_U16_LOW(bulk_max_packet);
+    desc[vendor_ep_offset + 5] = TU_U16_HIGH(bulk_max_packet);
+    return desc;
+}
+#endif
+
 const uint8_t *tud_descriptor_configuration_cb(uint8_t index)
 {
     (void)index;
 #if TUD_OPT_HIGH_SPEED
-    return build_configuration(configuration, TUSB_DESC_CONFIGURATION, tud_speed_get() == TUSB_SPEED_HIGH);
+    const bool high_speed = tud_speed_get() == TUSB_SPEED_HIGH;
 #else
-    return build_configuration(configuration, TUSB_DESC_CONFIGURATION, false);
+    const bool high_speed = false;
 #endif
+#if CONFIG_IDF_TARGET_ESP32S31
+    if (!device_usb_mic_enabled()) {
+        return build_vendor_only_configuration(vendor_only_configuration, TUSB_DESC_CONFIGURATION, high_speed);
+    }
+#endif
+    return build_configuration(configuration, TUSB_DESC_CONFIGURATION, high_speed);
 }
 
 #if TUD_OPT_HIGH_SPEED
-static const tusb_desc_device_qualifier_t device_qualifier = {
+static tusb_desc_device_qualifier_t device_qualifier = {
     .bLength = sizeof(tusb_desc_device_qualifier_t),
     .bDescriptorType = TUSB_DESC_DEVICE_QUALIFIER,
     .bcdUSB = 0x0210,
@@ -167,15 +209,32 @@ static uint8_t other_speed_configuration[sizeof(configuration)];
 
 const uint8_t *tud_descriptor_device_qualifier_cb(void)
 {
+#if CONFIG_IDF_TARGET_ESP32S31
+    if (!device_usb_mic_enabled()) {
+        device_qualifier.bDeviceClass = 0;
+        device_qualifier.bDeviceSubClass = 0;
+        device_qualifier.bDeviceProtocol = 0;
+    } else {
+        device_qualifier.bDeviceClass = TUSB_CLASS_MISC;
+        device_qualifier.bDeviceSubClass = MISC_SUBCLASS_COMMON;
+        device_qualifier.bDeviceProtocol = MISC_PROTOCOL_IAD;
+    }
+#endif
     return (const uint8_t *)&device_qualifier;
 }
 
 const uint8_t *tud_descriptor_other_speed_configuration_cb(uint8_t index)
 {
     (void)index;
+    const bool other_high_speed = tud_speed_get() != TUSB_SPEED_HIGH;
+#if CONFIG_IDF_TARGET_ESP32S31
+    if (!device_usb_mic_enabled()) {
+        memcpy(other_speed_configuration, vendor_only_configuration, sizeof(vendor_only_configuration));
+        return build_vendor_only_configuration(other_speed_configuration, TUSB_DESC_OTHER_SPEED_CONFIG, other_high_speed);
+    }
+#endif
     memcpy(other_speed_configuration, configuration, sizeof(configuration));
-    return build_configuration(other_speed_configuration, TUSB_DESC_OTHER_SPEED_CONFIG,
-                               tud_speed_get() != TUSB_SPEED_HIGH);
+    return build_configuration(other_speed_configuration, TUSB_DESC_OTHER_SPEED_CONFIG, other_high_speed);
 }
 #endif
 

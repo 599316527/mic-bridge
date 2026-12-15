@@ -67,6 +67,7 @@ export function decodeStatus(view: DataView, bluetoothRate: number = SAMPLE_RATE
 }
 
 export type ConnectionKind = "bluetooth" | "usb";
+export type MicMode = { readonly usb: boolean; readonly bluetooth: boolean };
 type AudioLink = {
   readonly firmwareVersion: string | undefined;
   readonly audioAck?: BluetoothRemoteGATTCharacteristic | undefined;
@@ -85,10 +86,26 @@ type AudioLink = {
   readonly writeName: (value: Uint8Array<ArrayBuffer>) => Promise<void>;
   readonly readPairingConfig: () => Promise<DataView | undefined>;
   readonly writePairingConfig: (value: Uint8Array<ArrayBuffer>) => Promise<void>;
+  readonly readMicMode?: (() => Promise<DataView | undefined>) | undefined;
+  readonly writeMicMode?: ((value: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
   readonly pair?: ((code: string) => Promise<void>) | undefined;
   readonly supportsRestart: () => Promise<boolean>;
   readonly restart: () => Promise<void>;
 };
+
+export function decodeMicMode(view: DataView | undefined): MicMode | undefined {
+  if (!view) return undefined;
+  if (view.byteLength !== 1) throw new ProtocolError(messages.errors.protocolVersion);
+  const bits = view.getUint8(0);
+  if (bits < 1 || bits > 3) throw new ProtocolError(messages.errors.protocolVersion);
+  return { usb: (bits & 1) !== 0, bluetooth: (bits & 2) !== 0 };
+}
+
+export function encodeMicMode(mode: MicMode): Uint8Array<ArrayBuffer> {
+  const bits = (mode.usb ? 1 : 0) | (mode.bluetooth ? 2 : 0);
+  if (!bits) throw new ProtocolError(messages.deviceMicMode.required);
+  return Uint8Array.of(bits);
+}
 
 export type ConnectionTarget =
   | { readonly kind: "bluetooth"; readonly id: string; readonly name: string; readonly device: BluetoothDevice }
@@ -104,6 +121,8 @@ export type AudioConnection = AudioFormat & {
   readonly rename: ((suffix: string) => Promise<DeviceName>) | undefined;
   readonly pairingCode?: string | undefined;
   readonly setPairingCode?: ((code: string) => Promise<string>) | undefined;
+  readonly micMode?: MicMode | undefined;
+  readonly setMicMode?: ((mode: MicMode) => Promise<MicMode>) | undefined;
   readonly restart: (() => Promise<void>) | undefined;
   readonly offline?: OfflineDevice | undefined;
   readonly readAudio: () => Promise<AudioStatus>;
@@ -190,6 +209,7 @@ async function connectBluetooth(device: BluetoothDevice, onDisconnect: () => voi
       throw new ProtocolError(messages.devicePairing.unavailable);
     }
     const pairingConfig = await optionalCharacteristic("10");
+    const micMode = await optionalCharacteristic("11");
     const command = await remote.getCharacteristic(uuid("2"));
     const data = await remote.getCharacteristic(uuid("3"));
     const status = await remote.getCharacteristic(uuid("4"));
@@ -261,6 +281,16 @@ async function connectBluetooth(device: BluetoothDevice, onDisconnect: () => voi
         } catch (error) {
           if (!gatt.connected) throw error;
           throw new ProtocolError(messages.devicePairing.failed, { cause: error });
+        }
+      },
+      async readMicMode() { return micMode?.readValue(); },
+      async writeMicMode(value) {
+        if (!micMode) throw new ProtocolError(messages.deviceMicMode.unavailable);
+        try {
+          await micMode.writeValueWithResponse(value);
+        } catch (error) {
+          if (!gatt.connected) throw error;
+          throw new ProtocolError(messages.deviceMicMode.failed, { cause: error });
         }
       },
       async writeName(value) {
@@ -415,6 +445,16 @@ export async function connect(target: ConnectionTarget, onDisconnect: (reason?: 
       }
       return saved;
     }) : undefined;
+    let savedMicMode = decodeMicMode(await operation(async () => link.readMicMode ? link.readMicMode() : undefined));
+    const setMicMode = savedMicMode !== undefined && link.writeMicMode ? (mode: MicMode) => operation(async () => {
+      await link.writeMicMode!(encodeMicMode(mode));
+      const saved = decodeMicMode(await link.readMicMode!());
+      if (!saved || saved.usb !== mode.usb || saved.bluetooth !== mode.bluetooth) {
+        throw new ProtocolError(messages.deviceMicMode.failed);
+      }
+      savedMicMode = saved;
+      return saved;
+    }) : undefined;
     const restart = await operation(link.supportsRestart) ? () => operation(link.restart) : undefined;
     const rename = deviceName ? (suffix: string) => operation(async () => {
       if (!validDeviceSuffix(suffix)) throw new ProtocolError(messages.deviceRename.invalid);
@@ -508,6 +548,8 @@ export async function connect(target: ConnectionTarget, onDisconnect: (reason?: 
       supportsChannels: supportedChannels !== undefined,
       get pairingCode() { return savedPairingCode; },
       setPairingCode,
+      get micMode() { return savedMicMode; },
+      setMicMode,
       firmwareVersion: link.firmwareVersion, close, readAudio, waitForAudioAck, deviceName, rename, restart, offline,
       async control(action, argument) {
         const nextRate = action === "format" ? argument & 0xffff : action === "sampleRate" ? argument : undefined;

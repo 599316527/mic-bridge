@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { decodeStatus, ProtocolError } from "./api";
+import { decodeMicMode, decodeStatus, encodeMicMode, ProtocolError } from "./api";
 
 test("decodes acknowledged BLE progress using little endian fields and the view offset", () => {
   const wire = Buffer.from("050100000200000000000800003b000000000000003b000000004000007701000000000005020001", "hex");
@@ -14,4 +14,17 @@ test("rejects an old capture-gated protocol and truncated status before interpre
   old.setUint8(0, 1);
   expect(() => decodeStatus(old)).toThrow(ProtocolError);
   expect(() => decodeStatus(new DataView(new ArrayBuffer(39)))).toThrow(ProtocolError);
+});
+
+test("encodes and decodes ESP32-S31 microphone mode bitmasks", () => {
+  expect(decodeMicMode(undefined)).toBeUndefined();
+  expect(decodeMicMode(new DataView(Uint8Array.of(1).buffer))).toEqual({ usb: true, bluetooth: false });
+  expect(decodeMicMode(new DataView(Uint8Array.of(2).buffer))).toEqual({ usb: false, bluetooth: true });
+  expect(decodeMicMode(new DataView(Uint8Array.of(3).buffer))).toEqual({ usb: true, bluetooth: true });
+  expect(Array.from(encodeMicMode({ usb: true, bluetooth: false }))).toEqual([1]);
+  expect(Array.from(encodeMicMode({ usb: false, bluetooth: true }))).toEqual([2]);
+  expect(Array.from(encodeMicMode({ usb: true, bluetooth: true }))).toEqual([3]);
+  expect(() => encodeMicMode({ usb: false, bluetooth: false })).toThrow(ProtocolError);
+  expect(() => decodeMicMode(new DataView(Uint8Array.of(0).buffer))).toThrow(ProtocolError);
+  expect(() => decodeMicMode(new DataView(Uint8Array.of(4).buffer))).toThrow(ProtocolError);
 });

@@ -3,11 +3,27 @@ set(priv_reqs esp_app_format esp_driver_gpio esp_driver_i2c esp_driver_i2s esp_d
 if(IDF_VERSION_MAJOR LESS 6)
     list(APPEND priv_reqs usb)
 endif()
+if(IDF_TARGET STREQUAL "esp32s31")
+    list(APPEND priv_reqs fatfs sdmmc esp_driver_sdmmc)
+endif()
+
+set(main_srcs "main.c" "stream_core.c" "stream_opus.c" "audio_stream.c" "usb_microphone.c"
+              "usb_descriptors.c" "usb_audio_link.c"
+              "audio_protocol.c" "device_identity.c" "device_name.c" "device_pairing.c"
+              "offline_opus.c")
+if(IDF_TARGET STREQUAL "esp32s31")
+    list(APPEND main_srcs "offline_sdcard.c" "s31_display.c" "s31_screen.c")
+else()
+    list(APPEND main_srcs "offline_audio.c" "offline_flash.c")
+endif()
+if(CONFIG_BT_BLUEDROID_ENABLED)
+    list(APPEND main_srcs "bt_bluedroid.c" "bt_mic_buffer.c")
+else()
+    list(APPEND main_srcs "ble_audio.c")
+endif()
 
 idf_component_register(
-    SRCS "main.c" "stream_core.c" "stream_opus.c" "audio_stream.c" "usb_microphone.c"
-         "usb_descriptors.c" "usb_audio_link.c" "ble_audio.c"
-         "audio_protocol.c" "device_identity.c" "device_name.c" "device_pairing.c" "offline_audio.c" "offline_flash.c" "offline_opus.c"
+    SRCS ${main_srcs}
     INCLUDE_DIRS "."
     PRIV_REQUIRES ${priv_reqs}
     WHOLE_ARCHIVE)

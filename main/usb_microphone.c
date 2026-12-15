@@ -3,6 +3,7 @@
 #include <stdatomic.h>
 
 #include "audio_stream.h"
+#include "device_identity.h"
 #include "device/usbd_pvt.h"
 #include "esp_private/usb_phy.h"
 #include "esp_timer.h"
@@ -81,6 +82,10 @@ static void apply_profile(void *arg)
     const uint32_t format = audio_stream_format(source);
     const uint32_t next = format << 2 | (uint32_t)source;
     if (!previous || previous == next) return;
+    if (!device_usb_mic_enabled()) {
+        atomic_store(&microphone_profile, next);
+        return;
+    }
     const audio_source_t previous_source = previous & 3u;
     if (previous >> 2 == format && previous_source != AUDIO_SOURCE_SPEAKER && source != AUDIO_SOURCE_SPEAKER &&
         (previous_source == AUDIO_SOURCE_OFFLINE || source == AUDIO_SOURCE_OFFLINE)) {

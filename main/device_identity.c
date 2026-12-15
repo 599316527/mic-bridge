@@ -10,6 +10,10 @@
 static device_identity_t identity;
 static nvs_handle_t name_storage;
 static bool name_available;
+#if CONFIG_IDF_TARGET_ESP32S31
+static uint8_t active_mic_mode = DEVICE_MIC_MODE_USB;
+static uint8_t saved_mic_mode = DEVICE_MIC_MODE_USB;
+#endif
 
 esp_err_t device_identity_init(void)
 {
@@ -36,6 +40,16 @@ esp_err_t device_identity_init(void)
     if (pairing.code[DEVICE_PAIRING_CODE_LENGTH] != 0 || pairing.count > DEVICE_PAIRING_MAX_CLIENTS ||
         !device_pairing_valid((const uint8_t *)pairing.code, strlen(pairing.code))) return ESP_ERR_INVALID_ARG;
     device_pairing_init(&pairing);
+#if CONFIG_IDF_TARGET_ESP32S31
+    uint8_t stored_mode = DEVICE_MIC_MODE_USB;
+    const esp_err_t mode_error = nvs_get_u8(name_storage, "mic_mode", &stored_mode);
+    if (mode_error == ESP_OK && stored_mode != 0 && (stored_mode & ~DEVICE_MIC_MODE_MASK) == 0) {
+        active_mic_mode = stored_mode;
+        saved_mic_mode = stored_mode;
+    } else if (mode_error != ESP_OK && mode_error != ESP_ERR_NVS_NOT_FOUND) {
+        return mode_error;
+    }
+#endif
     device_identity_format_names(&identity);
     return ESP_OK;
 }
@@ -69,3 +83,23 @@ bool device_pairing_save(const device_pairing_storage_t *saved)
 {
     return nvs_set_blob(name_storage, "pairing", saved, sizeof(*saved)) == ESP_OK && nvs_commit(name_storage) == ESP_OK;
 }
+
+#if CONFIG_IDF_TARGET_ESP32S31
+uint8_t device_mic_mode_active(void)
+{
+    return active_mic_mode;
+}
+
+uint8_t device_mic_mode_saved(void)
+{
+    return saved_mic_mode;
+}
+
+bool device_mic_mode_store(uint8_t mode)
+{
+    if (!name_available || mode == 0 || (mode & ~DEVICE_MIC_MODE_MASK) != 0) return false;
+    if (nvs_set_u8(name_storage, "mic_mode", mode) != ESP_OK || nvs_commit(name_storage) != ESP_OK) return false;
+    saved_mic_mode = mode;
+    return true;
+}
+#endif

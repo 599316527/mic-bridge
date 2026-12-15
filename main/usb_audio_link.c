@@ -23,12 +23,18 @@
 #define USB_AUDIO_SEGMENTS_REQUEST 0x4b
 #define USB_NEXT_TRACK_REQUEST 0x4c
 #define USB_DEVICE_PAIRING_CONFIG_REQUEST 0x4d
+#define USB_DEVICE_MIC_MODE_REQUEST 0x4e
 #define USB_AUDIO_HEADER_SIZE 12
 
 static stream_result_t last_result;
 
+static uint8_t link_interface_number(void)
+{
+    return device_usb_mic_enabled() ? USB_AUDIO_LINK_INTERFACE : 0;
+}
+
 // The OS descriptor binds WinUSB to the data interface only.
-static const struct __attribute__((packed)) {
+static struct __attribute__((packed)) {
     uint8_t headers[26];
     uint8_t compatible_id[20];
     uint16_t property_header[4];
@@ -63,11 +69,12 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, const tusb_contro
     static uint8_t status[AUDIO_STATUS_SIZE];
     static uint8_t command[5];
     static uint8_t name[DEVICE_NAME_INFO_MAX];
+    const uint8_t link_itf = link_interface_number();
     switch (request->bRequest) {
 #ifdef ESP_PLATFORM
     case USB_DEVICE_PAIRING_CONFIG_REQUEST: {
         static uint8_t pairing[DEVICE_PAIRING_CONFIG_SIZE];
-        if (request->wIndex != USB_AUDIO_LINK_INTERFACE || request->wValue != 0) return false;
+        if (request->wIndex != link_itf || request->wValue != 0) return false;
         if (request->bmRequestType == 0xc1) {
             if (stage != CONTROL_STAGE_SETUP) return true;
             return tud_control_xfer(rhport, request, pairing, device_pairing_read(pairing));
@@ -78,12 +85,27 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, const tusb_contro
         return stage != CONTROL_STAGE_DATA || device_pairing_store(DEVICE_PAIRING_USB, pairing, request->wLength);
     }
 #endif
+#if CONFIG_IDF_TARGET_ESP32S31
+    case USB_DEVICE_MIC_MODE_REQUEST: {
+        static uint8_t mode;
+        if (request->wIndex != link_itf || request->wValue != 0) return false;
+        if (request->bmRequestType == 0xc1) {
+            if (stage != CONTROL_STAGE_SETUP) return true;
+            mode = device_mic_mode_saved();
+            return tud_control_xfer(rhport, request, &mode, sizeof(mode));
+        }
+        if (request->bmRequestType != 0x41 || request->wLength != sizeof(mode)) return false;
+        if (stage == CONTROL_STAGE_SETUP) return tud_control_xfer(rhport, request, &mode, sizeof(mode));
+        return stage != CONTROL_STAGE_DATA || device_mic_mode_store(mode);
+    }
+#endif
     case USB_MS_OS_REQUEST:
         if (request->bmRequestType != 0xc0 || request->wIndex != 7) return false;
-        return stage != CONTROL_STAGE_SETUP ||
-            tud_control_xfer(rhport, request, (void *)&ms_os_descriptors, sizeof(ms_os_descriptors));
+        if (stage != CONTROL_STAGE_SETUP) return true;
+        ms_os_descriptors.headers[22] = link_itf;
+        return tud_control_xfer(rhport, request, (void *)&ms_os_descriptors, sizeof(ms_os_descriptors));
     case USB_AUDIO_STATUS_REQUEST:
-        if (request->bmRequestType != 0xc1 || request->wIndex != USB_AUDIO_LINK_INTERFACE) return false;
+        if (request->bmRequestType != 0xc1 || request->wIndex != link_itf) return false;
         if (stage != CONTROL_STAGE_SETUP) return true;
         if (usb_microphone_source_ready(AUDIO_SOURCE_USB)) {
             audio_stream_set_connected(AUDIO_SOURCE_USB, true);
@@ -93,28 +115,28 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, const tusb_contro
         return tud_control_xfer(rhport, request, status, sizeof(status));
     case USB_AUDIO_PROFILE_REQUEST: {
         static uint8_t profile[AUDIO_PROFILE_SIZE];
-        if (request->bmRequestType != 0xc1 || request->wIndex != USB_AUDIO_LINK_INTERFACE) return false;
+        if (request->bmRequestType != 0xc1 || request->wIndex != link_itf) return false;
         if (stage != CONTROL_STAGE_SETUP) return true;
         audio_protocol_profile(profile, AUDIO_SOURCE_USB);
         return tud_control_xfer(rhport, request, profile, sizeof(profile));
     }
     case USB_AUDIO_CHANNELS_REQUEST: {
         static uint8_t channels;
-        if (request->bmRequestType != 0xc1 || request->wIndex != USB_AUDIO_LINK_INTERFACE) return false;
+        if (request->bmRequestType != 0xc1 || request->wIndex != link_itf) return false;
         if (stage != CONTROL_STAGE_SETUP) return true;
         channels = AUDIO_FORMAT_CHANNELS(audio_stream_format(AUDIO_SOURCE_USB));
         return tud_control_xfer(rhport, request, &channels, sizeof(channels));
     }
     case USB_AUDIO_SEGMENTS_REQUEST: {
         static uint8_t segments[OFFLINE_SEGMENTS_SIZE];
-        if (request->bmRequestType != 0xc1 || request->wIndex != USB_AUDIO_LINK_INTERFACE) return false;
+        if (request->bmRequestType != 0xc1 || request->wIndex != link_itf) return false;
         if (stage != CONTROL_STAGE_SETUP) return true;
         return tud_control_xfer(rhport, request, segments, audio_protocol_store_segments(request->wValue, segments));
     }
     case USB_AUDIO_STORE_REQUEST: {
         static uint8_t space[OFFLINE_STATUS_SIZE];
         static uint8_t request_data[OFFLINE_BEGIN_BYTES + OFFLINE_NAME_BYTES];
-        if (request->wIndex != USB_AUDIO_LINK_INTERFACE || request->wValue != 0) return false;
+        if (request->wIndex != link_itf || request->wValue != 0) return false;
         if (request->bmRequestType == 0xc1) {
             if (stage != CONTROL_STAGE_SETUP) return true;
             if (usb_microphone_source_ready(AUDIO_SOURCE_USB)) {
@@ -133,7 +155,7 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, const tusb_contro
         return true;
     }
     case USB_AUDIO_VERSION_REQUEST: {
-        if (request->bmRequestType != 0xc1 || request->wIndex != USB_AUDIO_LINK_INTERFACE) return false;
+        if (request->bmRequestType != 0xc1 || request->wIndex != link_itf) return false;
         if (stage != CONTROL_STAGE_SETUP) return true;
 #ifdef MICBRIDGE_RP2040
         const char *version = MICBRIDGE_FIRMWARE_VERSION;
@@ -143,7 +165,7 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, const tusb_contro
         return tud_control_xfer(rhport, request, (void *)version, strlen(version));
     }
     case USB_AUDIO_COMMAND_REQUEST:
-        if (request->bmRequestType != 0x41 || request->wIndex != USB_AUDIO_LINK_INTERFACE ||
+        if (request->bmRequestType != 0x41 || request->wIndex != link_itf ||
             request->wLength != sizeof(command)) return false;
         if (stage == CONTROL_STAGE_SETUP) {
             command[0] = 0;
@@ -154,7 +176,7 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, const tusb_contro
         }
         return true;
     case USB_DEVICE_NAME_REQUEST:
-        if (request->wIndex != USB_AUDIO_LINK_INTERFACE || request->wValue != 0) return false;
+        if (request->wIndex != link_itf || request->wValue != 0) return false;
         if (request->bmRequestType == 0xc1) {
             if (stage != CONTROL_STAGE_SETUP) return true;
             const size_t length = device_name_info(name);
@@ -169,7 +191,7 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, const tusb_contro
         return stage != CONTROL_STAGE_DATA || audio_protocol_rename(name, request->wLength);
     case USB_DEVICE_RESTART_REQUEST: {
         static uint8_t supported = 1;
-        if (request->wIndex != USB_AUDIO_LINK_INTERFACE || request->wValue != 0) return false;
+        if (request->wIndex != link_itf || request->wValue != 0) return false;
         if (request->bmRequestType == 0xc1) {
             return stage != CONTROL_STAGE_SETUP || tud_control_xfer(rhport, request, &supported, sizeof(supported));
         }
@@ -180,7 +202,7 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, const tusb_contro
     }
     case USB_STREAM_REQUEST: {
         static uint8_t requests;
-        if (request->wIndex != USB_AUDIO_LINK_INTERFACE || request->wValue != 0) return false;
+        if (request->wIndex != link_itf || request->wValue != 0) return false;
         if (request->bmRequestType == 0xc1) {
             if (stage != CONTROL_STAGE_SETUP) return true;
             if (usb_microphone_source_ready(AUDIO_SOURCE_USB)) {
@@ -195,7 +217,7 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, const tusb_contro
         return true;
     }
     case USB_AUDIO_SELECT_REQUEST:
-        if (request->bmRequestType != 0x41 || request->wIndex != USB_AUDIO_LINK_INTERFACE ||
+        if (request->bmRequestType != 0x41 || request->wIndex != link_itf ||
             request->wLength != 0) return false;
         if (stage != CONTROL_STAGE_SETUP) return true;
         if (audio_stream_select_source(AUDIO_SOURCE_USB) != STREAM_OK) return false;
@@ -203,7 +225,7 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, const tusb_contro
 #if CONFIG_MICBRIDGE_STICKS3
     case USB_NEXT_TRACK_REQUEST: {
         static uint8_t requests;
-        if (request->bmRequestType != 0xc1 || request->wIndex != USB_AUDIO_LINK_INTERFACE || request->wValue != 0) return false;
+        if (request->bmRequestType != 0xc1 || request->wIndex != link_itf || request->wValue != 0) return false;
         if (stage != CONTROL_STAGE_SETUP) return true;
         requests = audio_protocol_next_track_requests(AUDIO_SOURCE_USB);
         return tud_control_xfer(rhport, request, &requests, sizeof(requests));

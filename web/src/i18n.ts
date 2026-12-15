@@ -113,6 +113,16 @@ const en = {
     rejected: "Incorrect pairing code. Try again.",
     expired: "Pairing is no longer valid. Pair this device again.",
   },
+  deviceMicMode: {
+    label: "Microphone mode",
+    usb: "USB microphone",
+    bluetooth: "Bluetooth microphone",
+    description: "Enabling the Bluetooth microphone disables BLE control connections; use USB to control the device.",
+    required: "Select at least one microphone mode.",
+    unavailable: "This device does not support changing microphone mode.",
+    failed: "Could not save the microphone mode",
+    saved: "Microphone mode saved. Restart the device to apply it.",
+  },
   deviceRename: {
     suffix: "Name suffix",
     save: "Save",
@@ -386,6 +396,16 @@ const zh: typeof en = {
     required: "连接这台设备需要提供无线配对码。",
     rejected: "配对码错误，请重试。",
     expired: "配对关系已失效，请重新配对这台设备。",
+  },
+  deviceMicMode: {
+    label: "麦克风模式",
+    usb: "USB 麦克风",
+    bluetooth: "蓝牙麦克风",
+    description: "勾选蓝牙麦克风后将禁用 BLE 控制连接，需通过 USB 连接控制设备。",
+    required: "请至少选择一种麦克风模式。",
+    unavailable: "这台设备不支持设置麦克风模式。",
+    failed: "无法保存麦克风模式",
+    saved: "麦克风模式已保存。重启后生效。",
   },
   deviceRename: {
     suffix: "名称后缀",

@@ -52,7 +52,8 @@ or resume streaming the current track. The RGB LED turns white for one second.
 - ESP32-S31-WROOM-3 module with 16 MB Quad SPI Flash and 16 MB Octal SPI PSRAM.
 - UART0 console at 115200 baud and CH343P automatic download circuit on the **UART** Type-C port.
 - USB 2.0 High-Speed OTG on the **HOST** Type-C port exposing `BridgeMic-XXXX` (and `BridgeIn-XXXX` in speaker mode) plus the WebUSB control interface.
-- Status RGB LED on GPIO60 (same color states as YD-ESP32-S3) and **BOOT** button on GPIO61 (tap to start/pause streaming or offline audio; hold 1 second to toggle USB speaker loopback mode).
+- Dual-mode Bluedroid stack supporting configurable microphone outputs in device settings: **USB microphone** (default, with BLE control), **Bluetooth microphone** (Classic Bluetooth HFP hands-free microphone; disables BLE control), or both simultaneously.
+- Status RGB LED on GPIO60 (green when USB microphone is active, blue when Bluetooth microphone is active, cyan when both are enabled) and **BOOT** button on GPIO61 (tap to start/pause streaming or offline audio; hold 1 second to toggle USB speaker loopback mode when USB microphone is enabled).
 
 ## Use
 
@@ -264,6 +265,15 @@ sh scripts/flash-esp32s31.sh /dev/cu.wchusbserialYOUR_DEVICE
 Then connect the **HOST** Type-C port to the computer or phone running the
 recording app. If automatic download mode fails, hold **BOOT**, tap **EN**,
 then release **BOOT**.
+
+Offline audio on Maple ESP32-S31 Alef is stored on the onboard MicroSD card
+(FAT32, under `/MICBRG/`, up to 64 MiB). The onboard SPI LCD connector drives a
+128×128 ST7735 screen showing the Bluetooth microphone name, Bluetooth
+connection state, active sample rate / channel count / codec, and real-time
+audio waveform. The status LED composes the playback channel (green breathing
+whenever streaming, yellow breathing during offline playback) and Classic
+Bluetooth microphone channel (blue blinking while unconnected, solid blue when
+connected and idle, blue breathing while capturing audio).
 
 ## Build and flash M5Stack StickS3
 

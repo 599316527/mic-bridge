@@ -1,6 +1,9 @@
 #include "audio_protocol.h"
 #include "device_identity.h"
 #include "usb_microphone.h"
+#if CONFIG_IDF_TARGET_ESP32S31
+#include "ble_audio.h"
+#endif
 
 #include <string.h>
 
@@ -200,7 +203,11 @@ void audio_protocol_status(uint8_t value[AUDIO_STATUS_SIZE], stream_result_t res
     const stream_core_t s = audio_stream_status();
     value[0] = source == AUDIO_SOURCE_USB ? 6 : 5;
     value[1] = s.state;
+#if CONFIG_IDF_TARGET_ESP32S31
+    value[2] = s.usb_active || bt_mic_audio_active();
+#else
     value[2] = s.usb_active;
+#endif
     value[3] = result;
     write32(value + 4, s.session);
     write32(value + 8, s.total);

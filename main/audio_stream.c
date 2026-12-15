@@ -5,12 +5,18 @@
 #include "esp_timer.h"
 
 #include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "nvs.h"
 #include "usb_microphone.h"
+#if CONFIG_IDF_TARGET_ESP32S31
+#include "ble_audio.h"
+#include "device_identity.h"
+#include "s31_screen.h"
+#endif
 #if CONFIG_MICBRIDGE_STICKS3
 #include "sticks3_audio.h"
 #include "sticks3_speaker.h"
@@ -113,6 +119,70 @@ static bool select_sticks3_track(uint32_t index, bool next)
 
 bool audio_stream_sticks3_select_track(uint32_t index) { return select_sticks3_track(index, false); }
 bool audio_stream_sticks3_next_track(void) { return select_sticks3_track(0, true); }
+#elif CONFIG_IDF_TARGET_ESP32S31
+enum { S31_TICKS_PER_BUCKET = 4, S31_BUCKETS_PER_COL = 2,
+       S31_WAVE_HISTORY = S31_SCREEN_WIDTH * S31_BUCKETS_PER_COL };
+static s31_waveform_point_t s31_waveform[S31_WAVE_HISTORY];
+static unsigned s31_wave_head;
+static unsigned s31_wave_ticks;
+static s31_waveform_point_t s31_wave_bucket;
+static audio_source_t s31_wave_source;
+
+static void s31_clear_waveform(void)
+{
+    memset(s31_waveform, 0, sizeof(s31_waveform));
+    s31_wave_head = s31_wave_ticks = 0;
+    s31_wave_bucket = (s31_waveform_point_t){0};
+}
+
+static void s31_record_waveform(const uint8_t *packet, size_t size)
+{
+    for (size_t i = 0; i < size; i += 2) {
+        const int16_t sample = (int16_t)(packet[i] | ((uint16_t)packet[i + 1] << 8));
+        if (sample < s31_wave_bucket.low) s31_wave_bucket.low = sample;
+        if (sample > s31_wave_bucket.high) s31_wave_bucket.high = sample;
+    }
+    if (++s31_wave_ticks == S31_TICKS_PER_BUCKET) {
+        s31_waveform[s31_wave_head] = s31_wave_bucket;
+        s31_wave_head = (s31_wave_head + 1) % S31_WAVE_HISTORY;
+        s31_wave_ticks = 0;
+        s31_wave_bucket = (s31_waveform_point_t){0};
+    }
+}
+
+void audio_stream_s31_view(s31_audio_view_t *view)
+{
+    audio_stream_lock();
+    view->offline_mode = selected_source == AUDIO_SOURCE_OFFLINE;
+    view->speaker_mode = selected_source == AUDIO_SOURCE_SPEAKER;
+    if (view->offline_mode) {
+        const offline_playback_status_t offline = offline_audio_playback_status();
+        view->offline_playing = offline.playing;
+        view->format = offline.format ? (offline.format & ~OFFLINE_FORMAT_OPUS) :
+            audio_stream_format(AUDIO_SOURCE_OFFLINE);
+        view->compressed = (offline.format & OFFLINE_FORMAT_OPUS) != 0;
+    } else {
+        view->offline_playing = false;
+        view->format = audio_stream_format(selected_source);
+        view->compressed = stream.state != STREAM_IDLE && stream_audio_is_compressed();
+    }
+    view->usb_mic_enabled = device_usb_mic_enabled();
+    view->bt_mic_enabled = device_bt_mic_enabled();
+    view->bt_mic_connected = bt_mic_is_connected();
+    view->ble_connected = connected[AUDIO_SOURCE_BLE];
+    snprintf(view->mic_name, sizeof(view->mic_name), "%s", device_identity()->microphone_name);
+    unsigned cursor = s31_wave_head;
+    for (unsigned x = 0; x < S31_SCREEN_WIDTH; x++) {
+        s31_waveform_point_t point = {0};
+        for (unsigned i = 0; i < S31_BUCKETS_PER_COL; i++) {
+            if (s31_waveform[cursor].low < point.low) point.low = s31_waveform[cursor].low;
+            if (s31_waveform[cursor].high > point.high) point.high = s31_waveform[cursor].high;
+            if (++cursor == S31_WAVE_HISTORY) cursor = 0;
+        }
+        view->waveform[x] = point;
+    }
+    audio_stream_unlock();
+}
 #endif
 
 static bool select_offline_format(void)
@@ -149,6 +219,9 @@ esp_err_t audio_stream_init(void)
         }
         if (stream_core_valid_format(format)) atomic_store(&formats[source], format);
     }
+#if CONFIG_IDF_TARGET_ESP32S31
+    if (device_bt_mic_enabled()) selected_source = AUDIO_SOURCE_USB;
+#endif
     stream_core_set_format(&stream, audio_stream_format(selected_source));
     offline_opus_init(NULL, 0);
     offline_audio_init(offline_board_flash());
@@ -237,6 +310,10 @@ stream_result_t audio_stream_select_source(audio_source_t source)
     if (result == STREAM_OK && changed) {
         offline_audio_pause();
         selected_source = source;
+        if (source < AUDIO_SOURCE_SPEAKER &&
+            (stream.state == STREAM_IDLE || stream.state == STREAM_DONE || stream.state == STREAM_FAILED)) {
+            stream_core_set_format(&stream, audio_stream_format(source));
+        }
         stopped = false;
         disconnected_during_stream = false;
     }
@@ -414,7 +491,7 @@ void audio_stream_clock(void)
         if (usb_microphone_source_ready(AUDIO_SOURCE_OFFLINE)) {
             offline_audio_render(output_format, packet, packet_bytes);
             const uint32_t next = offline_audio_format();
-            if (next != output_format) {
+            if (next && next != output_format) {
                 atomic_store(&formats[AUDIO_SOURCE_OFFLINE], next);
                 profile_changed = true;
             }
@@ -429,6 +506,23 @@ void audio_stream_clock(void)
     }
     if (selected_source != AUDIO_SOURCE_OFFLINE || offline_audio_is_playing()) record_waveform(packet, packet_bytes);
     sticks3_speaker_feed(packet, packet_bytes, output_format);
+#endif
+#if CONFIG_IDF_TARGET_ESP32S31
+    if (s31_wave_source != selected_source) {
+        s31_clear_waveform();
+        s31_wave_source = selected_source;
+    }
+    if (selected_source != AUDIO_SOURCE_OFFLINE || offline_audio_is_playing()) {
+        s31_record_waveform(packet, packet_bytes);
+    }
+    if (device_bt_mic_enabled()) {
+        if (packet_bytes > 0) {
+            bt_mic_feed(packet, packet_bytes, output_format);
+        } else {
+            const uint8_t silence[AUDIO_PACKET_BYTES] = {0};
+            bt_mic_feed(silence, sizeof(silence), AUDIO_DEFAULT_FORMAT);
+        }
+    }
 #endif
     if (stream.usb_active) {
         portENTER_CRITICAL(&usb_queue_mux);

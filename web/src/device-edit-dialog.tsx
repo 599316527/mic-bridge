@@ -26,10 +26,13 @@ export function DeviceEditDialog({ device, busy, rateBusy }: { device: Device; b
   const [composingSuffix, setComposingSuffix] = useState<string>();
   const [rate, setRate] = useState<number>();
   const [channels, setChannels] = useState<AudioChannels>();
+  const [micModeUsb, setMicModeUsb] = useState(true);
+  const [micModeBluetooth, setMicModeBluetooth] = useState(false);
   const [saving, setSaving] = useState<"save" | "restart">();
   const [saved, setSaved] = useState(false);
   const [nameError, setNameError] = useState("");
   const pairingId = useId();
+  const micModeId = useId();
   const nameId = useId();
   const rateId = useId();
   const channelsId = useId();
@@ -38,6 +41,7 @@ export function DeviceEditDialog({ device, busy, rateBusy }: { device: Device; b
   const sampleRate = messages.deviceSampleRate;
   const channelLabels = messages.deviceChannels;
   const pairing = messages.devicePairing;
+  const micModeLabels = messages.deviceMicMode;
   const unavailable = device.state === "offline" ? edit.offline : device.state === "connecting" ? messages.reconnecting :
     device.state === "restarting" ? messages.deviceRestart.restarting : "";
   const nameHint = unavailable || (device.suffix === undefined ? rename.unavailable : busy ? rename.busy : "");
@@ -47,18 +51,23 @@ export function DeviceEditDialog({ device, busy, rateBusy }: { device: Device; b
   const pairingHint = unavailable || (!supportsPairing ? pairing.unavailable : "");
   const pairingChanged = supportsPairing && pairingCode !== device.pairingCode;
   const pairingError = pairingCode && !validPairingCode(pairingCode) ? pairing.invalid : "";
-  const disabledReason = nameHint && rateHint && channelsHint && pairingHint
+  const supportsMicMode = device.micMode !== undefined;
+  const micModeHint = unavailable || (!supportsMicMode ? micModeLabels.unavailable : "");
+  const micModeChanged = supportsMicMode && (micModeUsb !== device.micMode!.usb || micModeBluetooth !== device.micMode!.bluetooth);
+  const micModeError = supportsMicMode && !micModeUsb && !micModeBluetooth ? micModeLabels.required : "";
+  const disabledReason = nameHint && rateHint && channelsHint && pairingHint && micModeHint
     ? unavailable || (device.supportsSampleRate ? rateHint : device.suffix !== undefined ? nameHint : edit.unavailable)
     : "";
   const nameChanged = device.suffix !== undefined && suffix !== device.suffix;
   const rateChanged = rate !== undefined && rate !== device.sampleRate;
   const channelsChanged = channels !== undefined && channels !== device.channels;
   const formatChanged = rateChanged || channelsChanged;
-  const canSave = !saving && composingSuffix === undefined && (nameChanged || formatChanged || pairingChanged) &&
+  const canSave = !saving && composingSuffix === undefined && (nameChanged || formatChanged || pairingChanged || micModeChanged) &&
     (!nameChanged || !nameHint && !nameError && validDeviceSuffix(suffix)) && (!rateChanged || !rateHint) &&
-    (!channelsChanged || !channelsHint) && (!pairingChanged || !pairingHint && !pairingError);
+    (!channelsChanged || !channelsHint) && (!pairingChanged || !pairingHint && !pairingError) &&
+    (!micModeChanged || !micModeHint && !micModeError);
   const canRestart = !saving && device.state === "online" && device.supportsRestart &&
-    (canSave || saved && !nameChanged && !formatChanged && !pairingChanged && !nameError && composingSuffix === undefined);
+    (canSave || saved && !nameChanged && !formatChanged && !pairingChanged && !micModeChanged && !nameError && !micModeError && composingSuffix === undefined);
   const action = edit.action(device.name);
   const button = (
     <Button type="button" size="icon" variant="ghost" aria-label={action} disabled={!!disabledReason}>
@@ -77,6 +86,8 @@ export function DeviceEditDialog({ device, busy, rateBusy }: { device: Device; b
       setPairingCode(device.pairingCode ?? "");
       setRate(device.sampleRate);
       setChannels(device.channels);
+      setMicModeUsb(device.micMode?.usb ?? true);
+      setMicModeBluetooth(device.micMode?.bluetooth ?? false);
       setComposingSuffix(undefined);
       setNameError("");
       setSaved(false);
@@ -110,6 +121,12 @@ export function DeviceEditDialog({ device, busy, rateBusy }: { device: Device; b
         await player.setDevicePairingCode(device.id, pairingCode);
         setSaved(true);
         confirmation ||= pairing.saved;
+      }
+      if (micModeChanged) {
+        fallback = micModeLabels.failed;
+        await player.setDeviceMicMode(device.id, { usb: micModeUsb, bluetooth: micModeBluetooth });
+        setSaved(true);
+        confirmation ||= micModeLabels.saved;
       }
       if (formatChanged && rate !== undefined && channels !== undefined) {
         fallback = rateChanged ? sampleRate.failed : channelLabels.failed;
@@ -229,10 +246,29 @@ export function DeviceEditDialog({ device, busy, rateBusy }: { device: Device; b
             <p id={`${pairingId}-hint`} className="text-xs text-muted-foreground/80">{pairing.description}</p>
             {pairingError && <p className="text-sm text-destructive" role="alert">{pairingError}</p>}
           </div>}
+          {supportsMicMode && <fieldset className="flex flex-col gap-2" aria-describedby={`${micModeId}-hint`}>
+            <legend className="text-sm font-medium">{micModeLabels.label}</legend>
+            <div className="flex flex-wrap gap-x-6 gap-y-2 pt-0.5">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-sm">
+                <input type="checkbox" className="size-4 accent-[var(--action)]" checked={micModeUsb}
+                  disabled={!!saving || !!micModeHint}
+                  onChange={event => { setMicModeUsb(event.currentTarget.checked); setSaved(false); }} />
+                {micModeLabels.usb}
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-sm">
+                <input type="checkbox" className="size-4 accent-[var(--action)]" checked={micModeBluetooth}
+                  disabled={!!saving || !!micModeHint}
+                  onChange={event => { setMicModeBluetooth(event.currentTarget.checked); setSaved(false); }} />
+                {micModeLabels.bluetooth}
+              </label>
+            </div>
+            <p id={`${micModeId}-hint`} className="text-xs text-muted-foreground/80">{micModeLabels.description}</p>
+            {micModeError && <p className="text-sm text-destructive" role="alert">{micModeError}</p>}
+          </fieldset>}
           <div className="flex justify-end gap-2">
               <DialogClose asChild>
                 <Button type="button" variant="ghost" className="px-2 sm:px-4"
-                  disabled={!!saving}>{saved && !nameChanged && !formatChanged && !pairingChanged ? messages.flash.close : rename.cancel}</Button>
+                  disabled={!!saving}>{saved && !nameChanged && !formatChanged && !pairingChanged && !micModeChanged ? messages.flash.close : rename.cancel}</Button>
               </DialogClose>
             <ButtonGroup>
               <Button type="submit" disabled={!canSave} aria-busy={!!saving}>

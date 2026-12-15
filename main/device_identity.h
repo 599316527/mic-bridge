@@ -7,6 +7,9 @@
 #define DEVICE_SERIAL_LENGTH 12
 #define DEVICE_SUFFIX_MAX 16
 #define DEVICE_NAME_INFO_MAX (DEVICE_SERIAL_LENGTH + DEVICE_SUFFIX_MAX)
+#define DEVICE_MIC_MODE_USB 0x01u
+#define DEVICE_MIC_MODE_BT  0x02u
+#define DEVICE_MIC_MODE_MASK (DEVICE_MIC_MODE_USB | DEVICE_MIC_MODE_BT)
 
 typedef struct {
     char serial[DEVICE_SERIAL_LENGTH + 1];
@@ -18,6 +21,7 @@ typedef struct {
 } device_identity_t;
 
 #ifdef ESP_PLATFORM
+#include "sdkconfig.h"
 #include "esp_err.h"
 esp_err_t device_identity_init(void);
 #endif
@@ -28,3 +32,13 @@ bool device_name_available(void);
 bool device_name_load(char suffix[DEVICE_SUFFIX_MAX + 1]);
 bool device_name_store(const uint8_t *value, size_t length);
 size_t device_name_info(uint8_t value[DEVICE_NAME_INFO_MAX]);
+#if CONFIG_IDF_TARGET_ESP32S31
+uint8_t device_mic_mode_active(void);
+uint8_t device_mic_mode_saved(void);
+bool device_mic_mode_store(uint8_t mode);
+static inline bool device_usb_mic_enabled(void) { return (device_mic_mode_active() & DEVICE_MIC_MODE_USB) != 0; }
+static inline bool device_bt_mic_enabled(void) { return (device_mic_mode_active() & DEVICE_MIC_MODE_BT) != 0; }
+#else
+static inline bool device_usb_mic_enabled(void) { return true; }
+static inline bool device_bt_mic_enabled(void) { return false; }
+#endif

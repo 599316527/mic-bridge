@@ -291,6 +291,7 @@ export const player = {
   removeDevice: devices.remove,
   renameDevice: devices.rename,
   setDevicePairingCode: devices.setPairingCode,
+  setDeviceMicMode: devices.setMicMode,
   restartDevice: devices.restart,
   async readDeviceStorage(id: string) {
     const link = devices.connection(id);

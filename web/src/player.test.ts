@@ -24,7 +24,7 @@ const deviceSpy = spyOn(deviceModule, "createDevices").mockImplementation(update
   updateDevices = update;
   return {
     add: async () => {}, remove: async () => {}, rename: async () => {}, restart: async () => true,
-    setFormat: async () => {}, setPairingCode: async () => {}, setMicMode: async () => {}, reconnect: async () => {}, setAutoReconnect: () => {}, connection: () => link,
+    setFormat: async () => {}, setAllFormats: async () => {}, refreshLiveStatus: async () => {}, setPairingCode: async () => {}, setMicMode: async () => {}, reconnect: async () => {}, setAutoReconnect: () => {}, connection: () => link,
   };
 });
 const readSpy = spyOn(storage, "readPlaylist").mockResolvedValue([]);
@@ -177,4 +177,13 @@ test("seeking keeps the current stream and cancels the upcoming track cache", ()
   expect(current.stream.close).not.toHaveBeenCalled();
   expect(next.close).toHaveBeenCalledTimes(1);
   expect(player.snapshot().currentId).toBe(player.snapshot().tracks[0]!.id);
+});
+
+test("toggleStreamDevice selects and deselects streaming target devices without removing them", async () => {
+  expect(player.snapshot().streamDeviceIds).toEqual(["usb"]);
+  await player.toggleStreamDevice("usb");
+  expect(player.snapshot().streamDeviceIds).toEqual([]);
+  expect(player.snapshot().devices.map(d => d.id)).toEqual(["usb"]);
+  await player.toggleStreamDevice("usb");
+  expect(player.snapshot().streamDeviceIds).toEqual(["usb"]);
 });

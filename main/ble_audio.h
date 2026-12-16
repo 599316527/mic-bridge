@@ -12,4 +12,5 @@ esp_err_t ble_audio_init(void);
 void bt_mic_feed(const uint8_t *pcm, size_t size, uint32_t format);
 bool bt_mic_is_connected(void);
 bool bt_mic_audio_active(void);
+uint32_t bt_mic_audio_rate(void);
 #endif

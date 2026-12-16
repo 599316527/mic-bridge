@@ -1,4 +1,4 @@
-import type { AudioConnection, ConnectionKind } from "./api";
+import type { AudioConnection, ConnectionKind, DeviceAllFormats } from "./api";
 import { createDevices } from "./devices";
 import type { DeviceState } from "./devices";
 import { feedback } from "./feedback";
@@ -22,6 +22,8 @@ export type Track = SavedTrack & { duration: number | undefined };
 type PlayerState = DeviceState & Preferences & Omit<TrackState, "phase"> & {
   entered: boolean;
   mode: "stream" | "offline";
+  selectedDeviceId: string | undefined;
+  streamDeviceIds: readonly string[];
   tracks: Track[];
   currentId: string | undefined;
   phase: TrackState["phase"] | "idle" | "done";
@@ -30,11 +32,13 @@ type PlayerState = DeviceState & Preferences & Omit<TrackState, "phase"> & {
 };
 
 let state: PlayerState = {
-  entered: false, mode: "stream", devices: [], choosing: undefined,
+  entered: false, mode: "stream", selectedDeviceId: undefined, streamDeviceIds: [],
+  devices: [], choosing: undefined,
   tracks: [], currentId: undefined, waveform: undefined, progress: undefined,
   phase: "idle", controlling: false, storedBytes: undefined, ...readPreferences(),
 };
 const listeners = new Set<() => void>();
+const knownDeviceIds = new Set<string>();
 let restoration: Promise<void> | undefined;
 let active: ReturnType<typeof createTrackStream> | undefined;
 let upcoming: { id: string; audio: ReturnType<typeof createTrackAudio> } | undefined;
@@ -44,13 +48,30 @@ function publish(change: Partial<PlayerState>): void {
   for (const listener of listeners) listener();
 }
 
+function ensureRestored(): Promise<void> {
+  restoration ??= restorePlaylist();
+  return restoration;
+}
+
 const devices = createDevices(current => {
-  const leftOffline = state.mode === "offline" && state.entered && current.devices.length === 0;
-  publish(leftOffline ? { ...current, entered: false } : current);
+  const currentIds = new Set(current.devices.map(device => device.id));
+  const nextStreamIds = state.streamDeviceIds.filter(id => currentIds.has(id));
+  for (const device of current.devices) {
+    if (!knownDeviceIds.has(device.id)) {
+      knownDeviceIds.add(device.id);
+      if (!nextStreamIds.includes(device.id)) nextStreamIds.push(device.id);
+    }
+  }
+  for (const id of [...knownDeviceIds]) {
+    if (!currentIds.has(id)) knownDeviceIds.delete(id);
+  }
+  const selectedDeviceId = state.selectedDeviceId && currentIds.has(state.selectedDeviceId)
+    ? state.selectedDeviceId
+    : current.devices[0]?.id;
+  publish({ ...current, selectedDeviceId, streamDeviceIds: nextStreamIds });
   if (!state.entered) {
     if (current.devices.some(device => device.state === "online")) {
-      restoration ??= restorePlaylist();
-      void restoration.then(() => {
+      void ensureRestored().then(() => {
         if (!state.devices.some(device => device.state === "online")) return;
         publish({ entered: true });
         preloadFirst();
@@ -68,16 +89,27 @@ const devices = createDevices(current => {
     feedback.toast("warning", device.error);
   }
 }, () => {
-  if (state.mode === "offline" || state.controlling) return;
+  if (state.controlling) return;
   if (state.phase === "preloading") active?.start();
   else void togglePlayback();
 }, () => {
   void skipTrack();
+}, (oldId, newId) => {
+  knownDeviceIds.delete(oldId);
+  knownDeviceIds.add(newId);
+  const streamDeviceIds = state.streamDeviceIds.map(id => (id === oldId ? newId : id));
+  const selectedDeviceId = state.selectedDeviceId === oldId ? newId : state.selectedDeviceId;
+  publish({ streamDeviceIds, selectedDeviceId });
 });
 devices.setAutoReconnect(state.autoReconnect);
 
 function onlineLinks(): ReadonlyMap<string, AudioConnection | undefined> {
-  return new Map(state.devices.map(device => [device.id, devices.connection(device.id)]));
+  const selected = new Set(state.streamDeviceIds);
+  return new Map(
+    state.devices
+      .filter(device => selected.has(device.id))
+      .map(device => [device.id, devices.connection(device.id)]),
+  );
 }
 
 function syncTrack(): void {
@@ -214,15 +246,15 @@ function loadTrack(track: Track, autoplay: boolean): void {
 
 function preloadFirst(): void {
   const track = state.tracks[0];
-  if (!track || !state.entered || state.mode === "offline" || state.controlling || state.phase === "done" ||
-      active?.started() || state.currentId === track.id ||
-      !state.devices.some(device => device.state === "online")) return;
+  const hasStreamTarget = [...onlineLinks().values()].some(Boolean);
+  if (!track || !state.entered || state.controlling || state.phase === "done" ||
+      active?.started() || state.currentId === track.id || !hasStreamTarget) return;
   loadTrack(track, false);
 }
 
 async function togglePlayback(): Promise<void> {
   if (state.controlling || state.phase === "preloading" ||
-      !state.devices.some(device => device.state === "online")) return;
+      ![...onlineLinks().values()].some(Boolean)) return;
   const run = active;
   if (!run) {
     const first = state.tracks[0];
@@ -255,7 +287,7 @@ async function stop(): Promise<boolean> {
 }
 
 async function skipTrack(): Promise<void> {
-  if (state.mode === "offline" || state.controlling || !state.currentId || state.tracks.length < 2) return;
+  if (state.controlling || !state.currentId || state.tracks.length < 2) return;
   const autoplay = Boolean(active?.started() && state.phase !== "paused");
   const next = nextTrack(state.currentId, true);
   if (!await stop()) return;
@@ -285,7 +317,40 @@ export const player = {
   snapshot: () => state,
   connect(kind: ConnectionKind, bundledVersion: string, mode: PlayerState["mode"] = "stream") {
     if (!state.entered && state.choosing === undefined) publish({ mode });
-    return devices.add(kind, bundledVersion, !state.entered);
+    return devices.add(kind, bundledVersion, false);
+  },
+  ensurePlaylistRestored() {
+    void ensureRestored().then(() => {
+      if (!state.entered) publish({ entered: true });
+      preloadFirst();
+    });
+  },
+  selectDevice(id: string) {
+    if (state.devices.some(device => device.id === id)) {
+      publish({ selectedDeviceId: id });
+    }
+  },
+  async toggleStreamDevice(id: string) {
+    if (state.controlling) return;
+    const exists = state.devices.some(device => device.id === id);
+    if (!exists) return;
+    const activeSet = new Set(state.streamDeviceIds);
+    const removing = activeSet.has(id);
+    if (removing) {
+      activeSet.delete(id);
+      publish({ streamDeviceIds: [...activeSet] });
+      syncTrack();
+      const link = devices.connection(id);
+      if (link) await stopDevice(link).catch(error => console.warn(error));
+      if (activeSet.size === 0 || ![...onlineLinks().values()].some(Boolean)) {
+        clearTrack("idle");
+      }
+      return;
+    }
+    activeSet.add(id);
+    publish({ streamDeviceIds: [...activeSet] });
+    syncTrack();
+    preloadFirst();
   },
   reconnect: devices.reconnect,
   removeDevice: devices.remove,
@@ -293,6 +358,7 @@ export const player = {
   setDevicePairingCode: devices.setPairingCode,
   setDeviceMicMode: devices.setMicMode,
   restartDevice: devices.restart,
+  refreshDeviceStatus: devices.refreshLiveStatus,
   async readDeviceStorage(id: string) {
     const link = devices.connection(id);
     const storage = link?.offline;
@@ -338,6 +404,16 @@ export const player = {
       preloadFirst();
     }
   },
+  async setDeviceAllFormats(id: string, formats: DeviceAllFormats): Promise<void> {
+    if (state.controlling || active?.started()) throw new LocalizedError(messages.deviceSampleRate.busy);
+    publish({ controlling: true });
+    try {
+      await devices.setAllFormats(id, formats);
+    } finally {
+      publish({ controlling: false });
+      preloadFirst();
+    }
+  },
   addFiles,
   removeTracks,
   reorder,
@@ -347,13 +423,13 @@ export const player = {
     preloadNext();
   },
   async playTrack(id: string): Promise<void> {
-    if (state.controlling || !state.devices.some(device => device.state === "online")) return;
+    if (state.controlling || ![...onlineLinks().values()].some(Boolean)) return;
     const track = state.tracks.find(track => track.id === id);
     if (track && await stop()) loadTrack(track, true);
   },
   seek(seconds: number) {
     if (!active || state.controlling || !state.progress || !Number.isFinite(seconds) ||
-        !state.devices.some(device => device.state === "online")) return;
+        ![...onlineLinks().values()].some(Boolean)) return;
     clearUpcoming();
     active.seek(seconds);
   },

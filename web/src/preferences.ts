@@ -2,6 +2,23 @@ import { z } from "zod";
 import { sampleRates } from "./api";
 
 const key = "micbridge:preferences";
+const onboardedKey = "micbridge:onboarded";
+
+export function isOnboarded(): boolean {
+  try {
+    return localStorage.getItem(onboardedKey) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function markOnboarded(): void {
+  try {
+    localStorage.setItem(onboardedKey, "1");
+  } catch (error) {
+    console.warn("Could not save onboarding state", error);
+  }
+}
 export const playbackModes = ["none", "all", "single"] as const;
 export type PlaybackMode = typeof playbackModes[number];
 const schema = z.object({

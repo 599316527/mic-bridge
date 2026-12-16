@@ -1,5 +1,5 @@
 import { chooseDevice, connect, DeviceSelectionCancelled, IncompatibleFirmware } from "./api";
-import type { AudioConnection, ConnectionKind, ConnectionTarget, MicMode } from "./api";
+import type { AudioConnection, ConnectionKind, ConnectionTarget, DeviceAllFormats, DeviceLiveStatus, MicMode } from "./api";
 import { deviceNamePrefix } from "./device-name";
 import { feedback } from "./feedback";
 import { messages } from "./i18n";
@@ -26,6 +26,9 @@ export type Device = {
   readonly pairingCode?: string | undefined;
   readonly pairingRequest?: number;
   readonly micMode?: MicMode | undefined;
+  readonly allFormats?: DeviceAllFormats | undefined;
+  readonly liveStatus?: DeviceLiveStatus | undefined;
+  readonly usbCapturing?: boolean | undefined;
 };
 
 export type DeviceState = {
@@ -46,7 +49,7 @@ type Entry = {
 const reconnectDelays = [1000, 2000, 4000, 8000] as const;
 
 export function createDevices(update: (state: DeviceState) => void, onLost: (device: Device) => void,
-  onStreamRequest: () => void, onNextTrackRequest: () => void) {
+  onStreamRequest: () => void, onNextTrackRequest: () => void, onReplaced?: (oldId: string, newId: string) => void) {
   const entries = new Map<string, Entry>();
   const closing = new Set<string>();
   let choosing: ConnectionKind | undefined;
@@ -93,12 +96,27 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
       const link = await connect(target, reason => disconnect(entry, link, reason),
         entry.bundledVersion, reconnecting, onStreamRequest, expectedFormat, onNextTrackRequest, pairingCode);
       const serial = link.deviceName?.serial ?? entry.serial;
-      if (serial && [...entries.values()].some(other => other !== entry && other.serial === serial)) {
-        await link.close();
-        entries.delete(target.id);
-        feedback.toast("info", messages.deviceAlreadyAdded);
-        publish();
-        return;
+      const duplicate = serial ? [...entries.entries()].find(([, other]) => other !== entry && other.serial === serial) : undefined;
+      if (duplicate) {
+        const [oldId, oldEntry] = duplicate;
+        if (oldEntry.target.kind === entry.target.kind) {
+          await link.close();
+          entries.delete(target.id);
+          feedback.toast("info", messages.deviceAlreadyAdded);
+          publish();
+          return;
+        }
+        cancelRetry(oldEntry);
+        entries.delete(oldId);
+        const oldLink = oldEntry.connection;
+        oldEntry.connection = undefined;
+        if (oldLink) {
+          await stopDevice(oldLink).catch(error => console.warn(error));
+          await oldLink.close().catch(error => console.warn(error));
+        }
+        onReplaced?.(oldId, target.id);
+        const switchedName = link.deviceName ? deviceNamePrefix + link.deviceName.suffix : entry.device.name;
+        feedback.toast("info", messages.deviceSwitchedTransport(switchedName, entry.target.kind));
       }
       entry.serial = serial;
       entry.connection = link;
@@ -113,6 +131,7 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
         supportsStorage: !!link.offline,
         pairingCode: link.pairingCode, pairingRequest: 0,
         micMode: link.micMode,
+        allFormats: link.allFormats,
       };
       publish();
     } catch (error) {
@@ -155,16 +174,38 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
         return;
       }
       const usbSerial = target.kind === "usb" ? target.device.serialNumber?.toUpperCase() : undefined;
-      const alternate = [...entries.values()].some(({ target: added, device, serial }) => {
+      const alternate = [...entries.entries()].find(([, { target: added, device, serial }]) => {
         if (usbSerial && serial === usbSerial) return true;
         if (device.suffix !== undefined) return false;
         if (added.kind === target.kind || added.name !== target.name) return false;
         const usb = target.kind === "usb" ? target : added.kind === "usb" ? added : undefined;
         return usb?.device.vendorId === 0x303a && /^MicBridge-[0-9A-F]{4}$/.test(target.name);
       });
-      if (closing.has(target.id) || alternate) {
+      if (closing.has(target.id)) {
         feedback.toast("info", messages.deviceAlreadyAdded);
         return;
+      }
+      let switchedFrom: string | undefined;
+      if (alternate) {
+        const [oldId, oldEntry] = alternate;
+        if (oldEntry.target.kind === target.kind) {
+          feedback.toast("info", messages.deviceAlreadyAdded);
+          return;
+        }
+        if (oldEntry.device.state === "connecting" || oldEntry.device.state === "restarting") {
+          feedback.toast("info", messages.deviceAlreadyAdded);
+          return;
+        }
+        switchedFrom = oldEntry.device.name;
+        cancelRetry(oldEntry);
+        entries.delete(oldId);
+        const oldLink = oldEntry.connection;
+        oldEntry.connection = undefined;
+        if (oldLink) {
+          await stopDevice(oldLink).catch(error => console.warn(error));
+          await oldLink.close().catch(error => console.warn(error));
+        }
+        onReplaced?.(oldId, target.id);
       }
       const entry: Entry = {
         target, bundledVersion, attempts: 0, timer: undefined, connection: undefined,
@@ -178,6 +219,9 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
       };
       entries.set(target.id, entry);
       await open(entry, false, false);
+      if (switchedFrom && entries.get(target.id)?.device.state === "online") {
+        feedback.toast("info", messages.deviceSwitchedTransport(entries.get(target.id)!.device.name, kind));
+      }
     } catch (error) {
       const fallback = kind === "usb" ? messages.errors.usbConnectFailed : messages.errors.bluetoothConnectFailed;
       feedback.toast(error instanceof DeviceSelectionCancelled ? "info" : "error", localizedMessage(error, fallback));
@@ -255,6 +299,73 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
     await open(entry, true, false, link.supportsChannels ? format : { sampleRate: format.sampleRate });
   }
 
+  async function setAllFormats(id: string, formats: DeviceAllFormats): Promise<void> {
+    const entry = entries.get(id);
+    const link = entry?.connection;
+    if (!entry || !link) throw new LocalizedError(messages.deviceSampleRate.unavailable);
+    if (!link.setAllFormats) {
+      const targetFormat = entry.target.kind === "usb" ? formats.usb : formats.ble;
+      if (targetFormat) await setFormat(id, targetFormat);
+      return;
+    }
+    const nextUsb = formats.usb;
+    const usbChanged = entry.target.kind === "usb" && nextUsb !== undefined &&
+      (nextUsb.sampleRate !== link.sampleRate || nextUsb.channels !== link.channels);
+    entry.connection = undefined;
+    entry.device = { ...entry.device, state: "connecting", error: "" };
+    publish();
+    let saved: DeviceAllFormats;
+    try {
+      saved = await link.setAllFormats(formats);
+    } catch (error) {
+      entry.connection = link;
+      entry.device = { ...entry.device, state: "online" };
+      try {
+        await link.readAudio();
+        publish();
+      } catch {
+        disconnect(entry, link);
+      }
+      throw error;
+    }
+    if (!usbChanged) {
+      entry.connection = link;
+      entry.device = {
+        ...entry.device,
+        state: "online",
+        allFormats: saved,
+        sampleRate: link.sampleRate,
+        channels: link.channels,
+      };
+      publish();
+      return;
+    }
+    await link.close().catch(error => console.warn(error));
+    entry.device = { ...entry.device, state: "offline", allFormats: saved };
+    await open(entry, true, false, link.supportsChannels ? nextUsb : { sampleRate: nextUsb.sampleRate });
+  }
+
+  async function refreshLiveStatus(id: string): Promise<void> {
+    const entry = entries.get(id);
+    const link = entry?.connection;
+    if (!entry || !link || entry.device.state !== "online") return;
+    if (link.readLiveStatus) {
+      const liveStatus = await link.readLiveStatus();
+      if (entries.get(id) !== entry || entry.connection !== link || !liveStatus) return;
+      entry.device = {
+        ...entry.device,
+        liveStatus,
+        usbCapturing: liveStatus.usbMicCapturing,
+      };
+      publish();
+      return;
+    }
+    const status = await link.readAudio();
+    if (entries.get(id) !== entry || entry.connection !== link) return;
+    entry.device = { ...entry.device, usbCapturing: status.usb_active };
+    publish();
+  }
+
   async function setPairingCode(id: string, code: string): Promise<void> {
     const entry = entries.get(id);
     const link = entry?.connection;
@@ -302,7 +413,7 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
   }
 
   return {
-    add, remove, rename, restart, setFormat, setPairingCode, setMicMode,
+    add, remove, rename, restart, setFormat, setAllFormats, refreshLiveStatus, setPairingCode, setMicMode,
     connection: (id: string) => entries.get(id)?.connection,
     reconnect(id: string, pairingCode?: string) {
       const entry = entries.get(id);

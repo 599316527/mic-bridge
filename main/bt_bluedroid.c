@@ -154,6 +154,11 @@ bool bt_mic_audio_active(void)
     return atomic_load(&bt_mic_rate) != 0;
 }
 
+uint32_t bt_mic_audio_rate(void)
+{
+    return atomic_load(&bt_mic_rate);
+}
+
 void bt_mic_feed(const uint8_t *pcm, size_t size, uint32_t format)
 {
     if (atomic_load(&bt_mic_rate) == 0 || size == 0) return;
@@ -246,9 +251,34 @@ static void bt_gap_cb(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *param)
     }
 }
 
+static void classic_bt_apply_cod(void)
+{
+    /* Advertise as Headphones (CoD 0x240418) rather than Hands-Free + Telephony.
+     * Must be applied after esp_hf_client_init() completes because Bluedroid's
+     * bta_hf_client_register() overwrites CoD with BTM_COD_MINOR_CONFM_HANDSFREE,
+     * which causes iOS to classify the board as a hands-free/car kit and prompt
+     * "Allow Contacts and Favorites Sync?". */
+    esp_bt_cod_t cod = {
+        .minor = 0x06,
+        .major = ESP_BT_COD_MAJOR_DEV_AV,
+        .service = ESP_BT_COD_SRVC_AUDIO | ESP_BT_COD_SRVC_RENDERING,
+    };
+    const esp_err_t err = esp_bt_gap_set_cod(cod, ESP_BT_INIT_COD);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to set Classic BT CoD: %s", esp_err_to_name(err));
+    }
+}
+
 static void hf_client_cb(esp_hf_client_cb_event_t event, esp_hf_client_cb_param_t *param)
 {
     switch (event) {
+    case ESP_HF_CLIENT_PROF_STATE_EVT:
+        if (param->prof_stat.state == ESP_HF_INIT_SUCCESS) {
+            classic_bt_apply_cod();
+            esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE);
+            bt_reconnect_schedule(BT_RECONNECT_BOOT_MS);
+        }
+        break;
     case ESP_HF_CLIENT_CONNECTION_STATE_EVT:
         ESP_LOGI(TAG, "HFP connection state=%d", param->conn_stat.state);
         atomic_store(&bt_hfp_state, param->conn_stat.state);
@@ -316,27 +346,20 @@ static esp_err_t classic_bt_mic_init(void)
     bt_mic_buffer_init(&bt_mic_buf);
     ESP_ERROR_CHECK(esp_bt_gap_register_callback(bt_gap_cb));
     ESP_ERROR_CHECK(esp_bt_gap_set_device_name(device_identity()->microphone_name));
-    esp_bt_cod_t cod = {
-        .minor = 0x02,
-        .major = ESP_BT_COD_MAJOR_DEV_AV,
-        .service = ESP_BT_COD_SRVC_AUDIO | ESP_BT_COD_SRVC_CAPTURING | ESP_BT_COD_SRVC_TELEPHONY,
-    };
-    ESP_ERROR_CHECK(esp_bt_gap_set_cod(cod, ESP_BT_INIT_COD));
+    classic_bt_apply_cod();
     esp_bt_io_cap_t iocap = ESP_BT_IO_CAP_NONE;
     ESP_ERROR_CHECK(esp_bt_gap_set_security_param(ESP_BT_SP_IOCAP_MODE, &iocap, sizeof(iocap)));
     esp_bt_pin_code_t pin = {'0', '0', '0', '0'};
     ESP_ERROR_CHECK(esp_bt_gap_set_pin(ESP_BT_PIN_TYPE_FIXED, 4, pin));
-    ESP_ERROR_CHECK(esp_hf_client_register_callback(hf_client_cb));
-    ESP_ERROR_CHECK(esp_hf_client_init());
-    ESP_ERROR_CHECK(esp_hf_client_register_data_callback(hf_client_incoming_cb, hf_client_outgoing_cb));
     const esp_timer_create_args_t reconnect_args = {
         .callback = bt_reconnect_cb,
         .name = "bt_reconn",
     };
     ESP_ERROR_CHECK(esp_timer_create(&reconnect_args, &bt_reconnect_timer));
     bt_peer_load();
-    ESP_ERROR_CHECK(esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE));
-    bt_reconnect_schedule(BT_RECONNECT_BOOT_MS);
+    ESP_ERROR_CHECK(esp_hf_client_register_callback(hf_client_cb));
+    ESP_ERROR_CHECK(esp_hf_client_init());
+    ESP_ERROR_CHECK(esp_hf_client_register_data_callback(hf_client_incoming_cb, hf_client_outgoing_cb));
     ESP_LOGI(TAG, "Classic Bluetooth HFP microphone ready: %s (BLE disabled)",
              device_identity()->microphone_name);
     return ESP_OK;
@@ -366,6 +389,8 @@ enum {
     IDX_CHAR_STORE,          IDX_VAL_STORE,
     IDX_CHAR_STORE_SEGMENTS, IDX_VAL_STORE_SEGMENTS,
     IDX_CHAR_MIC_MODE,       IDX_VAL_MIC_MODE,
+    IDX_CHAR_LIVE_STATUS,    IDX_VAL_LIVE_STATUS,
+    IDX_CHAR_ALL_FORMATS,    IDX_VAL_ALL_FORMATS,
     IDX_COUNT,
 };
 
@@ -395,6 +420,8 @@ static const uint8_t uuid_store_segments[16] = AUDIO_UUID_BYTES(0x0d);
 static const uint8_t uuid_pairing[16]        = AUDIO_UUID_BYTES(0x0f);
 static const uint8_t uuid_pairing_cfg[16]    = AUDIO_UUID_BYTES(0x10);
 static const uint8_t uuid_mic_mode[16]       = AUDIO_UUID_BYTES(0x11);
+static const uint8_t uuid_live_status[16]    = AUDIO_UUID_BYTES(0x12);
+static const uint8_t uuid_all_formats[16]    = AUDIO_UUID_BYTES(0x13);
 
 #define DECL_CHAR(prop_ptr) \
     {{ESP_GATT_AUTO_RSP}, {ESP_UUID_LEN_16, (uint8_t *)&char_decl_uuid, ESP_GATT_PERM_READ, 1, 1, (uint8_t *)(prop_ptr)}}
@@ -436,6 +463,10 @@ static const esp_gatts_attr_db_t gatt_db[IDX_COUNT] = {
     [IDX_VAL_STORE_SEGMENTS]  = VAL_CHAR(uuid_store_segments, ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, OFFLINE_SEGMENTS_SIZE),
     [IDX_CHAR_MIC_MODE]       = DECL_CHAR(&prop_rw),
     [IDX_VAL_MIC_MODE]        = VAL_CHAR(uuid_mic_mode, ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, 1),
+    [IDX_CHAR_LIVE_STATUS]    = DECL_CHAR(&prop_read),
+    [IDX_VAL_LIVE_STATUS]     = VAL_CHAR(uuid_live_status, ESP_GATT_PERM_READ, AUDIO_LIVE_STATUS_SIZE),
+    [IDX_CHAR_ALL_FORMATS]    = DECL_CHAR(&prop_rw),
+    [IDX_VAL_ALL_FORMATS]     = VAL_CHAR(uuid_all_formats, ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, AUDIO_FORMATS_SIZE),
 };
 
 #define LINK_TUNING_STEP_US (250u * 1000u)
@@ -625,6 +656,14 @@ static void handle_gatts_read(esp_gatt_if_t gatts_if, const esp_ble_gatts_cb_par
             rsp.attr_value.value[0] = device_mic_mode_saved();
             rsp.attr_value.len = 1;
             break;
+        case IDX_VAL_LIVE_STATUS:
+            audio_protocol_live_status(rsp.attr_value.value);
+            rsp.attr_value.len = AUDIO_LIVE_STATUS_SIZE;
+            break;
+        case IDX_VAL_ALL_FORMATS:
+            audio_protocol_formats(rsp.attr_value.value);
+            rsp.attr_value.len = AUDIO_FORMATS_SIZE;
+            break;
         default:
             status = ESP_GATT_READ_NOT_PERMIT;
             break;
@@ -732,6 +771,10 @@ static void handle_gatts_write(esp_gatt_if_t gatts_if, const esp_ble_gatts_cb_pa
         case IDX_VAL_MIC_MODE:
             if (len != 1) status = ESP_GATT_INVALID_ATTR_LEN;
             else if (!device_mic_mode_store(value[0])) status = ESP_GATT_ERROR;
+            break;
+        case IDX_VAL_ALL_FORMATS:
+            if (len != AUDIO_FORMATS_SIZE) status = ESP_GATT_INVALID_ATTR_LEN;
+            else if (!audio_protocol_set_formats(value)) status = ESP_GATT_ERROR;
             break;
         default:
             status = ESP_GATT_WRITE_NOT_PERMIT;

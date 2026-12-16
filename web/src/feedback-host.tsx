@@ -1,33 +1,59 @@
 import { useSyncExternalStore } from "react";
-import { IconAlertTriangle, IconCheck, IconCircleX, IconInfoCircle } from "@tabler/icons-react";
-import { Toast } from "radix-ui";
-import { AlertConfirm } from "./components/ui/alert-confirm";
+import {
+  GlassDialog,
+  GlassDialogClose,
+  GlassDialogContent,
+  GlassDialogDescription,
+  GlassDialogFooter,
+  GlassDialogTitle,
+} from "./components/liquid-glass/glass-dialog";
+import { GlassToaster } from "./components/liquid-glass/glass-toast";
 import { feedback } from "./feedback";
-import { messages } from "./i18n";
-
-const icons = { info: IconInfoCircle, success: IconCheck, warning: IconAlertTriangle, error: IconCircleX };
+import { language, messages } from "./i18n";
 
 export function FeedbackHost() {
-  const { toasts, alerts } = useSyncExternalStore(feedback.subscribe, feedback.snapshot);
+  const { alerts } = useSyncExternalStore(feedback.subscribe, feedback.snapshot);
   const alert = alerts[0];
+
   return (
     <>
-      <Toast.Provider label={messages.toastNotifications}>
-        {toasts.map(({ id, message, tone }) => {
-          const Icon = icons[tone];
-          return (
-            <Toast.Root key={id} defaultOpen duration={tone === "error" ? 7000 : 5000}
-              type={tone === "info" || tone === "success" ? "background" : "foreground"}
-              data-tone={tone} className="feedback-toast"
-              onOpenChange={open => { if (!open) feedback.dismissToast(id); }}>
-              <Icon size={20} className="shrink-0" aria-hidden="true" />
-              <Toast.Description>{message}</Toast.Description>
-            </Toast.Root>
-          );
-        })}
-        <Toast.Viewport label={`${messages.toastNotifications} ({hotkey})`} className="toast-viewport" />
-      </Toast.Provider>
-      {alert && <AlertConfirm key={alert.id} {...alert} onClose={() => feedback.dismissAlert(alert.id)} />}
+      <GlassToaster
+        side="bottom"
+        align="end"
+        gather={false}
+        aria-label={messages.toastNotifications}
+        labels={language === "zh" ? { less: "收起", clear: "清空" } : { less: "Show less", clear: "Clear" }}
+      />
+      {alert && (
+        <GlassDialog
+          alert
+          open
+          onOpenChange={open => {
+            if (!open) {
+              const focusBack = alert.returnFocus;
+              feedback.dismissAlert(alert.id);
+              if (focusBack?.isConnected) {
+                queueMicrotask(() => focusBack.focus());
+              }
+            }
+          }}
+        >
+          <GlassDialogContent className="text-left">
+            <GlassDialogTitle>{alert.title}</GlassDialogTitle>
+            <GlassDialogDescription>{alert.message}</GlassDialogDescription>
+            <GlassDialogFooter>
+              <GlassDialogClose variant={alert.action ? "quiet" : "solid"}>
+                {alert.action ? messages.alertCancel : messages.alertAcknowledge}
+              </GlassDialogClose>
+              {alert.action && (
+                <GlassDialogClose variant="solid" onClick={() => alert.action!.run()}>
+                  {alert.action.label}
+                </GlassDialogClose>
+              )}
+            </GlassDialogFooter>
+          </GlassDialogContent>
+        </GlassDialog>
+      )}
     </>
   );
 }

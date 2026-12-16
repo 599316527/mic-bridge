@@ -1,16 +1,24 @@
 import { useState } from "react";
 import { IconSettings } from "@tabler/icons-react";
-import { Button } from "./components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover";
-import { Switch } from "./components/ui/switch";
+import { Switch } from "./components/liquid-glass/controls/Switch";
+import { GlassButton } from "./components/liquid-glass/glass-button";
+import {
+  GlassPopover,
+  GlassPopoverContent,
+  GlassPopoverTitle,
+  GlassPopoverTrigger,
+} from "./components/liquid-glass/glass-popover";
 import { feedback } from "./feedback";
 import { messages } from "./i18n";
+import { useDarkTheme } from "./lib/theme";
 import { notificationPermission } from "./notifications";
 import { player } from "./player";
 
 export function SettingsButton({ state }: { state: ReturnType<typeof player.snapshot> }) {
+  const dark = useDarkTheme();
   const [permission, setPermission] = useState(notificationPermission);
   const [requesting, setRequesting] = useState(false);
+
   const requestPermission = async (): Promise<void> => {
     if (requesting || notificationPermission() !== "default") return;
     setRequesting(true);
@@ -23,36 +31,45 @@ export function SettingsButton({ state }: { state: ReturnType<typeof player.snap
       setRequesting(false);
     }
   };
+
   return (
-    <Popover onOpenChange={open => {
-      if (open) {
-        setPermission(notificationPermission());
-      }
-    }}>
-      <PopoverTrigger asChild>
-        <Button type="button" size="icon" variant="ghost" aria-label={messages.settings} title={messages.settings}>
-          <IconSettings aria-hidden="true" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" aria-label={messages.playbackSettings}
-        className="max-h-[var(--radix-popover-content-available-height)] w-64 overflow-y-auto border-border">
-        <div className="grid gap-3">
-          <div className="flex items-center justify-between gap-3">
-            <label className="text-sm font-medium" htmlFor="auto-reconnect">{messages.autoReconnect}</label>
-            <Switch id="auto-reconnect" checked={state.autoReconnect} onCheckedChange={player.setAutoReconnect} />
-          </div>
+    <GlassPopover
+      onOpenChange={open => {
+        if (open) setPermission(notificationPermission());
+      }}
+    >
+      <GlassPopoverTrigger
+        aria-label={messages.settings}
+        title={messages.settings}
+        className="!size-10 !px-0"
+      >
+        <IconSettings aria-hidden="true" />
+      </GlassPopoverTrigger>
+      <GlassPopoverContent over="edge" side="bottom" align="end" className="!w-72 text-left">
+        <GlassPopoverTitle>{messages.settings}</GlassPopoverTitle>
+        <div className="flex items-center justify-between gap-3 pt-1">
+          <span className="text-sm font-medium">{messages.autoReconnect}</span>
+          <Switch
+            size="sm"
+            theme={dark ? "dark" : "light"}
+            color={dark ? "#38a1ff" : "#007aff"}
+            label=""
+            checked={state.autoReconnect}
+            onChange={player.setAutoReconnect}
+          />
         </div>
-        <div className="mt-4 flex items-center justify-between gap-3 border-t border-border pt-3">
+        <div className="flex items-center justify-between gap-3 border-t border-current/10 pt-3">
           <div>
             <p className="text-sm font-medium">{messages.notificationPermission}</p>
-            <p className="text-xs text-muted-foreground" role="status">{messages.notificationPermissionStatus[permission]}</p>
+            <p className="text-xs opacity-70" role="status">{messages.notificationPermissionStatus[permission]}</p>
           </div>
           {permission === "default" && (
-            <Button type="button" variant="outline" size="sm" disabled={requesting}
-              onClick={() => void requestPermission()}>{messages.allowNotifications}</Button>
+            <GlassButton size="sm" disabled={requesting} onClick={() => void requestPermission()}>
+              {messages.allowNotifications}
+            </GlassButton>
           )}
         </div>
-      </PopoverContent>
-    </Popover>
+      </GlassPopoverContent>
+    </GlassPopover>
   );
 }

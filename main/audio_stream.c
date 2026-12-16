@@ -252,6 +252,60 @@ uint32_t audio_stream_format(audio_source_t source)
     return atomic_load(&formats[source]);
 }
 
+void audio_stream_live_info(audio_live_info_t *info)
+{
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    *info = (audio_live_info_t) {
+        .usb_active = stream.usb_active,
+        .ble_connected = connected[AUDIO_SOURCE_BLE],
+        .usb_connected = connected[AUDIO_SOURCE_USB],
+        .offline_playing = selected_source == AUDIO_SOURCE_OFFLINE && offline_audio_is_playing(),
+        .selected_source = selected_source,
+    };
+    xSemaphoreGive(mutex);
+}
+
+stream_result_t audio_stream_set_all_formats(uint32_t ble_format, uint32_t usb_format)
+{
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    if (selected_source == AUDIO_SOURCE_SPEAKER || audio_protocol_store_busy() ||
+        stream_core_playback_requested(&stream)) {
+        xSemaphoreGive(mutex);
+        return STREAM_CONFLICT;
+    }
+    if ((ble_format && !stream_core_valid_format(ble_format)) ||
+        (usb_format && !stream_core_valid_format(usb_format))) {
+        xSemaphoreGive(mutex);
+        return STREAM_INVALID;
+    }
+    const uint32_t prev_ble = audio_stream_format(AUDIO_SOURCE_BLE);
+    const uint32_t prev_usb = audio_stream_format(AUDIO_SOURCE_USB);
+    const bool ble_changed = ble_format != 0 && ble_format != prev_ble;
+    const bool usb_changed = usb_format != 0 && usb_format != prev_usb;
+    if (ble_changed && (nvs_set_u32(rate_storage, rate_keys[AUDIO_SOURCE_BLE], ble_format) != ESP_OK ||
+                        nvs_commit(rate_storage) != ESP_OK)) {
+        xSemaphoreGive(mutex);
+        return STREAM_INVALID;
+    }
+    if (usb_changed && (nvs_set_u32(rate_storage, rate_keys[AUDIO_SOURCE_USB], usb_format) != ESP_OK ||
+                        nvs_commit(rate_storage) != ESP_OK)) {
+        xSemaphoreGive(mutex);
+        return STREAM_INVALID;
+    }
+    if (ble_changed) atomic_store(&formats[AUDIO_SOURCE_BLE], ble_format);
+    if (usb_changed) atomic_store(&formats[AUDIO_SOURCE_USB], usb_format);
+    const bool profile_changed =
+        (selected_source == AUDIO_SOURCE_BLE && ble_changed) ||
+        (selected_source == AUDIO_SOURCE_USB && usb_changed);
+    if (profile_changed) {
+        stream_core_stop(&stream);
+        stream_core_set_format(&stream, audio_stream_format(selected_source));
+    }
+    xSemaphoreGive(mutex);
+    if (profile_changed) usb_microphone_schedule_profile();
+    return STREAM_OK;
+}
+
 static bool set_connected(audio_source_t source, bool online)
 {
     if (!online) audio_protocol_store_disconnect(source);

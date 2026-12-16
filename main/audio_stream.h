@@ -28,10 +28,20 @@ void audio_stream_unlock(void);
 bool audio_stream_prepare_store(void);
 void audio_stream_toggle_offline(void);
 
+typedef struct {
+    bool usb_active;
+    bool ble_connected;
+    bool usb_connected;
+    bool offline_playing;
+    audio_source_t selected_source;
+} audio_live_info_t;
+
 stream_result_t audio_stream_command(audio_source_t source, uint8_t opcode, uint32_t argument);
+stream_result_t audio_stream_set_all_formats(uint32_t ble_format, uint32_t usb_format);
 stream_result_t audio_stream_select_source(audio_source_t source);
 audio_source_t audio_stream_selected_source(void);
 uint32_t audio_stream_format(audio_source_t source);
+void audio_stream_live_info(audio_live_info_t *info);
 audio_source_t audio_stream_toggle_speaker(void);
 stream_result_t audio_stream_append(audio_source_t source, uint32_t session, uint32_t offset,
                                     const uint8_t *data, size_t size);

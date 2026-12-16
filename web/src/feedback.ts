@@ -1,3 +1,5 @@
+import { toast as glassToast } from "./components/liquid-glass/glass-toast";
+
 type ToastTone = "info" | "success" | "warning" | "error";
 type ToastNotice = { id: number; message: string; tone: ToastTone };
 type AlertNotice = {
@@ -24,10 +26,16 @@ export const feedback = {
   },
   toast(tone: ToastTone, message: string) {
     publish({ ...state, toasts: [...state.toasts.slice(-3), { id: ++nextId, tone, message }] });
+    if (typeof document !== "undefined") {
+      if (tone === "success") glassToast.success(message);
+      else if (tone === "error") glassToast.error(message);
+      else if (tone === "warning") glassToast.warning(message);
+      else glassToast.info(message);
+    }
   },
   alert(alert: AlertNotice) {
-    const focused = document.activeElement;
-    const returnFocus = focused instanceof HTMLElement ? focused : undefined;
+    const focused = typeof document !== "undefined" ? document.activeElement : null;
+    const returnFocus = typeof HTMLElement !== "undefined" && focused instanceof HTMLElement ? focused : undefined;
     publish({ ...state, alerts: [...state.alerts, { ...alert, id: ++nextId, returnFocus }] });
   },
   dismissToast(id: number) {

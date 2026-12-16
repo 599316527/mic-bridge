@@ -5,6 +5,8 @@
 
 #define AUDIO_STATUS_SIZE 40
 #define AUDIO_PROFILE_SIZE 3
+#define AUDIO_LIVE_STATUS_SIZE 4
+#define AUDIO_FORMATS_SIZE 8
 
 uint32_t audio_protocol_read32(const uint8_t *value);
 bool audio_protocol_rename(const uint8_t *suffix, size_t length);
@@ -24,3 +26,6 @@ stream_result_t audio_protocol_store_command(audio_source_t source, const uint8_
 stream_result_t audio_protocol_store_data(audio_source_t source, uint32_t offset, const uint8_t *data, size_t size);
 void audio_protocol_status(uint8_t value[AUDIO_STATUS_SIZE], stream_result_t result,
                            uint16_t mtu, bool ready, audio_source_t source);
+void audio_protocol_live_status(uint8_t value[AUDIO_LIVE_STATUS_SIZE]);
+void audio_protocol_formats(uint8_t value[AUDIO_FORMATS_SIZE]);
+bool audio_protocol_set_formats(const uint8_t value[AUDIO_FORMATS_SIZE]);

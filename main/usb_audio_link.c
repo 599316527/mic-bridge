@@ -24,6 +24,8 @@
 #define USB_NEXT_TRACK_REQUEST 0x4c
 #define USB_DEVICE_PAIRING_CONFIG_REQUEST 0x4d
 #define USB_DEVICE_MIC_MODE_REQUEST 0x4e
+#define USB_DEVICE_LIVE_STATUS_REQUEST 0x4f
+#define USB_AUDIO_ALL_FORMATS_REQUEST 0x50
 #define USB_AUDIO_HEADER_SIZE 12
 
 static stream_result_t last_result;
@@ -231,6 +233,25 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, const tusb_contro
         return tud_control_xfer(rhport, request, &requests, sizeof(requests));
     }
 #endif
+    case USB_DEVICE_LIVE_STATUS_REQUEST: {
+        static uint8_t live[AUDIO_LIVE_STATUS_SIZE];
+        if (request->bmRequestType != 0xc1 || request->wIndex != link_itf || request->wValue != 0) return false;
+        if (stage != CONTROL_STAGE_SETUP) return true;
+        audio_protocol_live_status(live);
+        return tud_control_xfer(rhport, request, live, sizeof(live));
+    }
+    case USB_AUDIO_ALL_FORMATS_REQUEST: {
+        static uint8_t formats[AUDIO_FORMATS_SIZE];
+        if (request->wIndex != link_itf || request->wValue != 0) return false;
+        if (request->bmRequestType == 0xc1) {
+            if (stage != CONTROL_STAGE_SETUP) return true;
+            audio_protocol_formats(formats);
+            return tud_control_xfer(rhport, request, formats, sizeof(formats));
+        }
+        if (request->bmRequestType != 0x41 || request->wLength != sizeof(formats)) return false;
+        if (stage == CONTROL_STAGE_SETUP) return tud_control_xfer(rhport, request, formats, sizeof(formats));
+        return stage != CONTROL_STAGE_DATA || audio_protocol_set_formats(formats);
+    }
     default:
         return false;
     }

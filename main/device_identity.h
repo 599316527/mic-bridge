@@ -51,6 +51,9 @@ uint8_t device_mic_mode_saved(void);
 bool device_mic_mode_store(uint8_t mode);
 static inline bool device_usb_mic_enabled(void) { return (device_mic_mode_active() & DEVICE_MIC_MODE_USB) != 0; }
 static inline bool device_bt_mic_enabled(void) { return (device_mic_mode_active() & DEVICE_MIC_MODE_BT) != 0; }
+#elif CONFIG_IDF_TARGET_ESP32
+static inline bool device_usb_mic_enabled(void) { return false; }
+static inline bool device_bt_mic_enabled(void) { return true; }
 #else
 static inline bool device_usb_mic_enabled(void) { return true; }
 static inline bool device_bt_mic_enabled(void) { return false; }

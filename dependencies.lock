@@ -34,6 +34,6 @@ dependencies:
 direct_dependencies:
 - espressif/led_strip
 - espressif/tinyusb
-manifest_hash: 3b4e6a3eff4f5cb2b54e30d851466c57f6e592eda86dab1b1db15f04dcc2e792
+manifest_hash: d2d353850c223e82702c1f3ab5c7a358817f4480085b52f99e355a799d5f27c9
 target: esp32s3
 version: 2.0.0

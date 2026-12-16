@@ -131,16 +131,6 @@ static void usb_task(void *arg)
     while (1) tud_task();
 }
 
-static void playback_clock_task(void *arg)
-{
-    (void)arg;
-    TickType_t last_wake = xTaskGetTickCount();
-    while (1) {
-        audio_stream_clock();
-        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(1));
-    }
-}
-
 esp_err_t usb_microphone_init(void)
 {
     const usb_phy_config_t phy_config = {
@@ -179,9 +169,7 @@ esp_err_t usb_microphone_init(void)
                                 NULL, 1) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
-    return xTaskCreatePinnedToCore(playback_clock_task, "audio_clock", 3072,
-                                   NULL, 10, NULL, 0) == pdPASS ?
-           ESP_OK : ESP_ERR_NO_MEM;
+    return audio_stream_start_clock();
 }
 
 static bool write_microphone_packet(void)

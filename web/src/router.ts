@@ -10,7 +10,7 @@ export type AppRoute =
   | { readonly page: "stream" }
   | { readonly page: "flash"; readonly board?: FlashBoard };
 
-const flashBoards = new Set<string>(["esp32", "esp32s31", "sticks3", "pico"]);
+const flashBoards = new Set<string>(["esp32", "esp32-classic", "esp32s31", "sticks3", "pico"]);
 
 function isFlashBoard(value: string): value is FlashBoard {
   return flashBoards.has(value);

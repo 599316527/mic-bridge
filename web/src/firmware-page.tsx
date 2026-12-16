@@ -16,9 +16,9 @@ import { isDeviceSelectionCancelled } from "./ui-error";
 type FlashState = { readonly phase: "idle" | "selecting" | "preparing" | "success" | "error" } | FlashProgress;
 
 const boardMeta: Record<FlashBoard, {
-  readonly photoSrc: string;
-  readonly guideSrc: string;
-  readonly guideAlt: () => string;
+  readonly photoSrc?: string;
+  readonly guideSrc?: string;
+  readonly guideAlt?: () => string;
   readonly name: () => string;
   readonly guide: () => string;
   readonly versionOf: (versions: FirmwareVersions | null | undefined) => string | undefined;
@@ -30,6 +30,11 @@ const boardMeta: Record<FlashBoard, {
     name: () => messages.flash.esp32BoardOption,
     guide: () => messages.flash.cable,
     versionOf: v => v?.version,
+  },
+  "esp32-classic": {
+    name: () => messages.flash.esp32ClassicBoardOption,
+    guide: () => messages.flash.esp32ClassicBoot,
+    versionOf: v => v?.esp32?.version,
   },
   esp32s31: {
     photoSrc: "/illustrations/board-esp32s31.webp",
@@ -57,7 +62,7 @@ const boardMeta: Record<FlashBoard, {
   },
 };
 
-const boardOrder: readonly FlashBoard[] = ["esp32", "esp32s31", "sticks3", "pico"];
+const boardOrder: readonly FlashBoard[] = ["esp32", "esp32s31", "sticks3", "pico", "esp32-classic"];
 
 export function FirmwarePage({
   disabled,
@@ -116,13 +121,13 @@ export function FirmwarePage({
                 className="group relative flex flex-col gap-4 rounded-[28px] border border-white/80 bg-white/65 p-5 text-left shadow-[0_6px_24px_rgba(15,23,42,0.05)] backdrop-blur-xl transition-all duration-200 hover:-translate-y-1 hover:border-[#007aff]/45 hover:bg-white/85 hover:shadow-[0_14px_34px_rgba(0,122,255,0.14)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#007aff]/50 dark:border-white/[0.12] dark:bg-white/[0.05] dark:hover:border-[#38a1ff]/45 dark:hover:bg-white/[0.09]"
               >
                 <div className="flex aspect-[4/3] w-full items-center justify-center rounded-2xl bg-gradient-to-b from-slate-50/90 to-slate-100/70 p-4 dark:from-white/[0.06] dark:to-white/[0.03]">
-                  <img
+                  {item.photoSrc ? <img
                     className="max-h-full max-w-full object-contain drop-shadow-[0_10px_18px_rgba(15,23,42,0.18)] transition-transform duration-300 group-hover:scale-[1.04]"
                     src={item.photoSrc}
                     width="800"
                     height="600"
                     alt={item.name()}
-                  />
+                  /> : <IconDeviceUsb className="size-14 text-muted-foreground" aria-hidden="true" />}
                 </div>
                 <div className="flex min-h-[2.5rem] items-center justify-between gap-2 px-0.5">
                   <span className="text-sm font-bold leading-snug tracking-tight text-foreground">
@@ -237,15 +242,15 @@ export function FirmwarePage({
       </div>
 
       <GlassCard tint={glass.tint} blur={glass.blur} className="mx-auto flex w-full max-w-2xl flex-col gap-5 rounded-[30px] p-5 sm:p-7">
-        <div className="flex items-center justify-center rounded-2xl bg-white/90 p-4 dark:bg-white/[0.06]">
+        {meta.guideSrc && <div className="flex items-center justify-center rounded-2xl bg-white/90 p-4 dark:bg-white/[0.06]">
           <img
             className="h-auto max-h-56 w-full object-contain"
             src={meta.guideSrc}
             width="2172"
             height="724"
-            alt={meta.guideAlt()}
+            alt={meta.guideAlt?.() ?? ""}
           />
-        </div>
+        </div>}
 
         <p className="text-sm font-medium leading-relaxed text-foreground/90">
           {supported ? meta.guide() : pico ? `${messages.flash.picoBootsel} ${messages.flash.picoBrowser}` : messages.flash.browser}

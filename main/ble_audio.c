@@ -165,7 +165,7 @@ static void encode_status(uint16_t connection, uint8_t value[AUDIO_STATUS_SIZE])
 {
     const uint16_t mtu = ble_att_mtu(connection);
     const bool mtu_ready = mtu > BLE_ATT_MTU_DFLT || link_step >= 3;
-    const bool ready = mtu_ready && usb_microphone_source_ready(AUDIO_SOURCE_BLE);
+    const bool ready = mtu_ready && audio_stream_source_ready(AUDIO_SOURCE_BLE);
     audio_protocol_status(value, last_result, mtu, ready, AUDIO_SOURCE_BLE);
 }
 

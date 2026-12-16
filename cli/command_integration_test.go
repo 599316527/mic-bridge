@@ -82,6 +82,7 @@ func TestFlashingUsesPackagedImages(t *testing.T) {
 	stub := `#!/bin/sh
 printf '%s %s\n' "${0##*/}" "$*" >> "$MICBRIDGE_QA_FLASH_LOG"
 case "$*" in
+  *"--port fixture-esp32 "*flash-id*) printf 'Chip type: ESP32-D0WD-V3\nDetected flash size: 4MB\n' ;;
   *"--port fixture-sticks3 "*flash-id*) printf 'ESP32-S3-PICO-1 (LGA56)\nEmbedded PSRAM 8MB\nDetected flash size: 8MB\n' ;;
   *"--port fixture-s31 "*flash-id*) printf 'Chip type: ESP32-S31 (revision v0.0)\nDetected flash size: 16MB\n' ;;
   *flash-id*) printf 'Embedded PSRAM 8MB\nDetected flash size: 16MB\n' ;;
@@ -93,6 +94,7 @@ esac
 		}
 	}
 	for _, args := range [][]string{
+		{"esp32", "--port", "fixture-esp32"},
 		{"esp32s3", "--port", "fixture-port", "--manual-boot"},
 		{"esp32s31", "--port", "fixture-s31"},
 		{"sticks3", "--port", "fixture-sticks3"},
@@ -120,12 +122,20 @@ esac
 	if err := wrongS31.Execute(); err == nil || !strings.Contains(err.Error(), "expected an esp32s31 board") {
 		t.Fatalf("expected ESP32-S31 to reject an ESP32-S3 board, got %v", err)
 	}
+	wrongESP32 := flashCommand()
+	wrongESP32.SetOut(io.Discard)
+	wrongESP32.SetErr(io.Discard)
+	wrongESP32.SetArgs([]string{"esp32", "--port", "fixture-port", "--source", source})
+	if err := wrongESP32.Execute(); err == nil || !strings.Contains(err.Error(), "expected an esp32 board with 4 MB flash") {
+		t.Fatalf("expected classic ESP32 to reject a 16 MB board, got %v", err)
+	}
 	data, err := os.ReadFile(calls)
 	if err != nil {
 		t.Fatal(err)
 	}
 	commands := string(data)
 	for _, want := range []string{"esptool --chip esp32s3 --port fixture-port --before no-reset --after no-reset flash-id",
+		"esptool --chip esp32 --port fixture-esp32 --before default-reset --after hard-reset --baud 460800 write-flash --flash-size 4MB --flash-mode dio --flash-freq 40m --erase-all 0x1000",
 		"write-flash --flash-size 16MB --flash-mode dio --flash-freq 80m --erase-all",
 		"esptool --chip esp32s31 --port fixture-s31 --before default-reset --after no-reset flash-id",
 		"esptool --chip esp32s31 --port fixture-s31 --before default-reset --after hard-reset --baud 460800 write-flash --flash-size 16MB --flash-mode dio --flash-freq 80m --erase-all 0x2000",
@@ -137,7 +147,7 @@ esac
 			t.Fatalf("expected %q in %s", want, commands)
 		}
 	}
-	if strings.Count(commands, "write-flash") != 3 {
+	if strings.Count(commands, "write-flash") != 4 {
 		t.Fatalf("unexpected serial writes after rejecting the wrong board: %s", commands)
 	}
 }

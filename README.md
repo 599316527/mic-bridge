@@ -1,15 +1,14 @@
 # MicBridge · USB Audio Bridge
 
-MicBridge is an open-source hardware audio bridge that appears as a USB
-microphone to a phone or computer. It feeds dumped audio as-is into a recording
-app for replay tests, avoiding the voices and room noise a phone can pick up
-when recording from computer speakers. Flash the MicBridge firmware onto a
-[YD-ESP32-S3](https://github.com/vcc-gnd/YD-ESP32-S3/tree/main) or a Raspberry Pi
-Pico (RP2040), connect the board to the recording device with a USB data cable,
-then use the web app to stream audio to MicBridge.
+MicBridge is an open-source hardware audio bridge that appears as a USB or
+Bluetooth microphone to a phone or computer. It feeds dumped audio into a
+recording app for replay tests, avoiding the voices and room noise a phone can
+pick up when recording from computer speakers. Flash a supported board and use
+the web app to stream audio to MicBridge.
 
-| Board | Control connection | USB microphone output |
+| Board | Control connection | Microphone output |
 | --- | --- | --- |
+| Classic ESP32 DevKit (4 MB Flash) | Bluetooth LE | Bluetooth HFP, 16 kHz mSBC or 8 kHz CVSD, mono |
 | YD-ESP32-S3, Maple ESP32-S31 Alef, or M5Stack StickS3 | USB or Bluetooth LE | 16, 24, 32, or 48 kHz, mono or stereo. Defaults to 48 kHz stereo over USB and 16 kHz mono over Bluetooth |
 | RP2040 | USB | 16, 24, 32, or 48 kHz, mono or stereo. Defaults to 16 kHz stereo |
 
@@ -55,7 +54,26 @@ or resume streaming the current track. The RGB LED turns white for one second.
 - Dual-mode Bluedroid stack supporting configurable microphone outputs in device settings: **USB microphone** (default, with BLE control), **Bluetooth microphone** (Classic Bluetooth HFP hands-free microphone; disables BLE control), or both simultaneously.
 - Status RGB LED on GPIO60 (green when USB microphone is active, blue when Bluetooth microphone is active, cyan when both are enabled) and **BOOT** button on GPIO61 (tap to start/pause streaming or offline audio; hold 1 second to toggle USB speaker loopback mode when USB microphone is enabled).
 
-## Use
+### Classic ESP32 DevKit
+
+Use an original ESP32 board such as an ESP32-WROOM-32 DevKit with 4 MB Flash.
+Its USB-to-UART port supplies power and provides firmware flashing and logs.
+The firmware runs without PSRAM and uses a 48 KiB streaming buffer.
+
+1. On the recording device, pair **BridgeMic-XXXX** in the system Bluetooth
+   settings and select it as the recording app's microphone.
+2. In MicBridge, choose **Connect via Bluetooth** and select **MicBridge-XXXX**.
+   The BLE connection carries the audio and controls while the HFP microphone
+   sends audio to the recording app. Start with 16 kHz mono and select **Opus**
+   in the streaming controls. PCM can underrun when BLE and HFP share the
+   original ESP32's Bluetooth radio. In the CLI, use `micbridge stream --compress`.
+3. Open the recording input, then start the MicBridge stream. HFP negotiates
+   16 kHz or 8 kHz mono with the recording device.
+
+For offline audio, upload through BLE, disconnect the MicBridge client, then
+press **BOOT** to start or pause playback over HFP.
+
+## Use with a USB microphone
 
 1. Connect the board's USB data port to the computer running the recording
    application. On YD-ESP32-S3, use the COM port for flashing and logs.
@@ -223,6 +241,7 @@ file, use `--manifest tracks.json` with a JSON array such as:
 
 Flash the same firmware as the browser with the CLI:
 
+- `micbridge flash esp32 --port /dev/cu.usbserial...` for a classic ESP32 DevKit with 4 MB Flash.
 - `micbridge flash esp32s3 --port /dev/cu.usbmodem...` for YD-ESP32-S3.
 - `micbridge flash esp32s31 --port /dev/cu.wchusbserial...` for Maple ESP32-S31 Alef.
 - `micbridge flash sticks3 --port /dev/cu.usbmodem...` for StickS3 in download mode.
@@ -236,22 +255,32 @@ for Pico. `micbridge version` reports the shared CLI and firmware version.
 ## Build with Docker
 
 Requires a running Docker engine. The build script uses `espressif/idf:v5.5.1`
-for YD-ESP32-S3 and StickS3, `espressif/idf:v6.1.1` for Maple ESP32-S31 Alef,
+for classic ESP32, YD-ESP32-S3 and StickS3, `espressif/idf:v6.1.1` for Maple ESP32-S31 Alef,
 and Pico SDK 2.2.0 for Raspberry Pi Pico.
 
 ```sh
 sh scripts/build.sh
 ```
 
-Firmware is generated in `build/`. The build packages `firmware.json`,
+Firmware is generated in `build/`. The build packages `firmware-esp32.json`, `firmware.json`,
 `firmware-esp32s31.json`, `firmware-sticks3.json`, and `micbridge-rp2040.uf2`
-in `web/dist/` alongside `firmware-version.json` for all four boards.
+in `web/dist/` alongside `firmware-version.json` for all five boards.
 
 The [GitHub Releases](https://github.com/599316527/mic-bridge/releases) firmware
 assets are generated in `build/release-v<version>/`. Flash the board-specific
-`micbridge-firmware-esp32s3-*.bin`, `micbridge-firmware-esp32s31-*.bin`, or
-`micbridge-firmware-sticks3-*.bin` at `0x0`.
+`micbridge-firmware-esp32-*.bin`, `micbridge-firmware-esp32s3-*.bin`,
+`micbridge-firmware-esp32s31-*.bin`, or `micbridge-firmware-sticks3-*.bin` at `0x0`.
 Copy `micbridge-firmware-rp2040-*.uf2` to `RPI-RP2` in BOOTSEL mode.
+
+## Build and flash classic ESP32
+
+Run `sh scripts/build-esp32.sh` to build only the classic ESP32 firmware.
+To flash from the generated files, substitute the board's USB-to-UART port:
+
+```sh
+cd build/esp32
+esptool --chip esp32 --port /dev/cu.usbserial-0001 write-flash @flash_args
+```
 
 ## Build and flash Maple ESP32-S31 Alef
 
@@ -334,6 +363,8 @@ development vendor ID (`cafe:4030`).
 Run `sh scripts/serve.sh` and open **http://localhost:18765** in desktop Chrome
 or Edge. Click **Flash firmware** in the top-right corner of the MicBridge home screen.
 
+- **ESP32 DevKit (4 MB Flash)**. Connect the USB-to-UART port with a USB data cable
+  and select its serial port. If needed, hold **BOOT**, tap **EN**, then release **BOOT**.
 - **ESP32-S3 N16R8**. Connect the COM Type-C port with a USB data cable, choose
   **ESP32-S3**, then choose the serial port under **Select port and flash**.
 - **Maple ESP32-S31 Alef**. Connect the UART Type-C port with a USB data cable,

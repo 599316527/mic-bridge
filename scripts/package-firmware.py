@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 
 build = Path("build")
 esp_builds = {
+    "esp32": (build / "esp32", "4MB", "firmware-esp32.json"),
     "esp32s3": (build, "16MB", "firmware.json"),
     "esp32s31": (build / "esp32s31", "16MB", "firmware-esp32s31.json"),
     "sticks3": (build / "sticks3", "8MB", "firmware-sticks3.json"),
@@ -39,11 +40,12 @@ pico_version = next(
     if line.startswith("CMAKE_PROJECT_VERSION:STATIC=")
 )
 version = esp_firmware["esp32s3"]["version"]
+esp32_version = esp_firmware["esp32"]["version"]
 esp32s31_version = esp_firmware["esp32s31"]["version"]
 sticks3_version = esp_firmware["sticks3"]["version"]
-if version != esp32s31_version or version != sticks3_version or version != pico_version:
+if version != esp32_version or version != esp32s31_version or version != sticks3_version or version != pico_version:
     raise SystemExit(
-        f"Firmware version mismatch: ESP32-S3 {version}, ESP32-S31 {esp32s31_version}, "
+        f"Firmware version mismatch: ESP32 {esp32_version}, ESP32-S3 {version}, ESP32-S31 {esp32s31_version}, "
         f"StickS3 {sticks3_version}, Pico {pico_version}"
     )
 
@@ -66,6 +68,7 @@ with TemporaryDirectory(dir=web) as directory:
     metadata = staged / "firmware-version.json"
     versions = {
         "version": version,
+        "esp32": {"version": esp32_version},
         "esp32s31": {"version": esp32s31_version},
         "sticks3": {"version": sticks3_version},
         "pico": {"version": pico_version, "sha256": sha256(pico).hexdigest()},

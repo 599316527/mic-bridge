@@ -11,10 +11,10 @@ export { LocalizedError as FlashError } from "./ui-error";
 
 const firmwareSchema = z.object({
   version: firmwareVersionSchema,
-  chip: z.enum(["esp32s3", "esp32s31"]),
-  flash_size: z.enum(["16MB", "8MB"]),
+  chip: z.enum(["esp32", "esp32s3", "esp32s31"]),
+  flash_size: z.enum(["4MB", "16MB", "8MB"]),
   flash_mode: z.literal("dio"),
-  flash_freq: z.literal("80m"),
+  flash_freq: z.enum(["40m", "80m"]),
   parts: z.array(z.object({
     address: z.number().int().nonnegative().multipleOf(4096),
     data: z.string().min(1),
@@ -37,10 +37,12 @@ export async function flashFirmware(port: SerialPort, board: SerialFirmwareBoard
   update: (state: FlashProgress) => void, eraseAll = false): Promise<void> {
   const sticks3 = board === "sticks3";
   const esp32s31 = board === "esp32s31";
+  const classic = board === "esp32-classic";
   const signal = AbortSignal.timeout(60000);
   let manifest: unknown;
   try {
-    const manifestPath = esp32s31 ? "/firmware-esp32s31.json" : sticks3 ? "/firmware-sticks3.json" : "/firmware.json";
+    const manifestPath = classic ? "/firmware-esp32.json" : esp32s31 ? "/firmware-esp32s31.json" :
+      sticks3 ? "/firmware-sticks3.json" : "/firmware.json";
     const response = await fetch(manifestPath, { cache: "no-store", signal });
     if (!response.ok) throw new FirmwareError(messages.flash.unavailable);
     manifest = await response.json();
@@ -51,8 +53,10 @@ export async function flashFirmware(port: SerialPort, board: SerialFirmwareBoard
     throw new FirmwareError(message, { cause: error });
   }
   const parsed = firmwareSchema.safeParse(manifest);
-  const expectedChip = esp32s31 ? "esp32s31" : "esp32s3";
-  if (!parsed.success || parsed.data.chip !== expectedChip || parsed.data.flash_size !== (sticks3 ? "8MB" : "16MB")) {
+  const expectedChip = classic ? "esp32" : esp32s31 ? "esp32s31" : "esp32s3";
+  const expectedSize = classic ? "4MB" : sticks3 ? "8MB" : "16MB";
+  if (!parsed.success || parsed.data.chip !== expectedChip || parsed.data.flash_size !== expectedSize ||
+      parsed.data.flash_freq !== (classic ? "40m" : "80m")) {
     throw new FirmwareError(messages.flash.invalid);
   }
   const firmware = parsed.data;
@@ -78,16 +82,15 @@ export async function flashFirmware(port: SerialPort, board: SerialFirmwareBoard
         nativeSerial ? messages.flash.nativeConnectFailed : messages.flash.connectFailed;
       throw new FirmwareError(hint, { cause: error });
     }
-    const isTarget = esp32s31
-      ? !loader.secureDownloadMode && loader.chip.CHIP_NAME === "ESP32-S31" &&
-        (await loader.detectFlashSize()) === firmware.flash_size
-      : !loader.secureDownloadMode && loader.chip.CHIP_NAME === "ESP32-S3" &&
-        (await loader.detectFlashSize()) === firmware.flash_size &&
+    const chipName = classic ? "ESP32" : esp32s31 ? "ESP32-S31" : "ESP32-S3";
+    const isTarget = !loader.secureDownloadMode && loader.chip.CHIP_NAME === chipName &&
+      (await loader.detectFlashSize()) === firmware.flash_size &&
+      (classic || esp32s31 || (
         (await loader.chip.getChipFeatures(loader)).some(feature => feature.startsWith("Embedded PSRAM 8MB")) &&
-        (!sticks3 || (await loader.chip.getChipDescription(loader)).startsWith("ESP32-S3-PICO-1 "));
+        (!sticks3 || (await loader.chip.getChipDescription(loader)).startsWith("ESP32-S3-PICO-1 "))));
     if (!isTarget) {
       await restartBoard(transport);
-      throw new FirmwareError(esp32s31 ? messages.flash.esp32s31WrongBoard :
+      throw new FirmwareError(classic ? messages.flash.esp32ClassicWrongBoard : esp32s31 ? messages.flash.esp32s31WrongBoard :
         sticks3 ? messages.flash.sticks3WrongBoard : messages.flash.wrongBoard);
     }
     if (eraseAll && !loader.IS_STUB) throw new FirmwareError(messages.flash.eraseFailed);

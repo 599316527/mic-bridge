@@ -16,8 +16,10 @@
 #include "ble_audio.h"
 #include "device_identity.h"
 #include "nvs_flash.h"
-#include "tusb.h"
 #include "usb_microphone.h"
+#if !CONFIG_IDF_TARGET_ESP32
+#include "tusb.h"
+#endif
 #if CONFIG_MICBRIDGE_STICKS3
 #include "sticks3_display.h"
 #elif CONFIG_IDF_TARGET_ESP32S31
@@ -32,6 +34,10 @@ static const bool sticks3 = true;
 #elif CONFIG_IDF_TARGET_ESP32S31
 static const gpio_num_t playback_button = GPIO_NUM_61;
 static const gpio_num_t status_led_gpio = GPIO_NUM_60;
+static const bool sticks3 = false;
+#elif CONFIG_IDF_TARGET_ESP32
+static const gpio_num_t playback_button = GPIO_NUM_0;
+static const gpio_num_t status_led_gpio = GPIO_NUM_NC;
 static const bool sticks3 = false;
 #else
 static const gpio_num_t playback_button = GPIO_NUM_0;
@@ -137,10 +143,16 @@ void app_main(void)
     ESP_ERROR_CHECK(device_identity_init());
     const device_identity_t *identity = device_identity();
     ESP_LOGI(TAG, "MicBridge | ESP-IDF %s", esp_get_idf_version());
+#if CONFIG_IDF_TARGET_ESP32
+    ESP_LOGI(TAG, "Serial %s | BLE %s | HFP microphone %s | Flash: %" PRIu32 " MB",
+             identity->serial, identity->bluetooth_name, identity->microphone_name,
+             flash_bytes / (1024 * 1024));
+#else
     ESP_LOGI(TAG, "Serial %s | BLE %s | USB microphone %s",
              identity->serial, identity->bluetooth_name, identity->microphone_name);
     ESP_LOGI(TAG, "Flash: %" PRIu32 " MB | PSRAM: %zu MB",
              flash_bytes / (1024 * 1024), esp_psram_get_size() / (1024 * 1024));
+#endif
 #if CONFIG_IDF_TARGET_ESP32S31
     ESP_LOGI(TAG, "Mic mode: USB=%s | Classic BT=%s | BLE control=%s",
              device_usb_mic_enabled() ? "on" : "off",
@@ -149,7 +161,7 @@ void app_main(void)
 #endif
 
     led_strip_handle_t strip = NULL;
-    if (!sticks3) {
+    if (status_led_gpio != GPIO_NUM_NC) {
         const led_strip_config_t strip_config = {
             .strip_gpio_num = status_led_gpio,
             .max_leds = 1,
@@ -171,14 +183,20 @@ void app_main(void)
     ESP_ERROR_CHECK(gpio_config(&button_config));
 
     ESP_ERROR_CHECK(audio_stream_init());
+#if CONFIG_IDF_TARGET_ESP32
+    ESP_ERROR_CHECK(audio_stream_start_clock());
+#else
     ESP_ERROR_CHECK(usb_microphone_init());
+#endif
     ESP_ERROR_CHECK(ble_audio_init());
 #if CONFIG_MICBRIDGE_STICKS3
     ESP_ERROR_CHECK(sticks3_display_start());
 #elif CONFIG_IDF_TARGET_ESP32S31
     ESP_ERROR_CHECK(s31_display_start());
 #endif
+#if !CONFIG_IDF_TARGET_ESP32
     ESP_LOGI(TAG, "USB microphone ready: 16 kHz via Bluetooth or 48 kHz via USB; PSRAM buffer: 4 MB");
+#endif
     stream_state_t previous = STREAM_IDLE;
     uint32_t previous_color = 0;
     bool button_sample = gpio_get_level(playback_button) == 0;
@@ -193,8 +211,10 @@ void app_main(void)
         if (atomic_load(&restart_requested)) {
             // Allow the Bluetooth or USB acknowledgement to reach the host first.
             vTaskDelay(pdMS_TO_TICKS(150));
+#if !CONFIG_IDF_TARGET_ESP32
             tud_disconnect();
             vTaskDelay(pdMS_TO_TICKS(100));
+#endif
             esp_restart();
         }
         const int64_t now = esp_timer_get_time() / 1000;

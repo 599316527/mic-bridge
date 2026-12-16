@@ -25,6 +25,7 @@ const publicFirmware = "https://micbridge.pages.dev"
 
 type firmwareCatalog struct {
 	Version  string
+	ESP32    *struct{ Version string } `json:"esp32"`
 	ESP32S31 *struct{ Version string } `json:"esp32s31"`
 	StickS3  *struct{ Version string }
 	Pico     struct{ Version, SHA256 string }
@@ -90,6 +91,7 @@ func readFirmwareCatalog(ctx context.Context, source string) (firmwareCatalog, e
 		return catalog, err
 	}
 	if _, valid := versionParts(catalog.Version); !valid || catalog.Pico.Version != catalog.Version || len(catalog.Pico.SHA256) != 64 ||
+		(catalog.ESP32 != nil && catalog.ESP32.Version != catalog.Version) ||
 		(catalog.ESP32S31 != nil && catalog.ESP32S31.Version != catalog.Version) ||
 		(catalog.StickS3 != nil && catalog.StickS3.Version != catalog.Version) {
 		return catalog, errors.New("invalid firmware catalog")
@@ -126,14 +128,18 @@ func readESPImage(ctx context.Context, source, version, filename, chip string, f
 	if err := json.Unmarshal(data, &img); err != nil {
 		return img, err
 	}
-	label := "ESP32-S3"
+	label, frequency := "ESP32-S3", "80m"
 	bootloaderOffset := uint32(0)
-	if chip == "esp32s31" {
+	switch chip {
+	case "esp32":
+		label, frequency = "ESP32", "40m"
+		bootloaderOffset = 0x1000
+	case "esp32s31":
 		label = "ESP32-S31"
 		bootloaderOffset = 0x2000
 	}
 	if img.Version != version || img.Chip != chip || img.Size != fmt.Sprintf("%dMB", flashMB) ||
-		img.Mode != "dio" || img.Frequency != "80m" || len(img.Parts) != 3 {
+		img.Mode != "dio" || img.Frequency != frequency || len(img.Parts) != 3 {
 		return img, fmt.Errorf("unexpected %s firmware manifest", label)
 	}
 	for i, part := range img.Parts {
@@ -148,11 +154,11 @@ func readESPImage(ctx context.Context, source, version, filename, chip string, f
 func flashCommand() *cobra.Command {
 	var source, port, bootSerial string
 	var erase, manual bool
-	cmd := &cobra.Command{Use: "flash <esp32s3|esp32s31|sticks3|pico>", Short: "Verify and flash the same firmware as the web app", Args: cobra.ExactArgs(1),
+	cmd := &cobra.Command{Use: "flash <esp32|esp32s3|esp32s31|sticks3|pico>", Short: "Verify and flash the same firmware as the web app", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			board := args[0]
-			if board != "esp32s3" && board != "esp32s31" && board != "sticks3" && board != "pico" {
-				return errors.New("choose esp32s3, esp32s31, sticks3, or pico")
+			if board != "esp32" && board != "esp32s3" && board != "esp32s31" && board != "sticks3" && board != "pico" {
+				return errors.New("choose esp32, esp32s3, esp32s31, sticks3, or pico")
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
 			catalog, err := readFirmwareCatalog(ctx, source)
@@ -170,6 +176,9 @@ func flashCommand() *cobra.Command {
 			default:
 				if port == "" || bootSerial != "" {
 					return fmt.Errorf("specify the %s serial port with --port", board)
+				}
+				if board == "esp32" && catalog.ESP32 == nil {
+					return errors.New("classic ESP32 firmware is unavailable from this source")
 				}
 				if board == "esp32s31" && catalog.ESP32S31 == nil {
 					return errors.New("ESP32-S31 firmware is unavailable from this source")
@@ -237,6 +246,8 @@ func flashESP(cmd *cobra.Command, source, board, version, port string, erase, ma
 	chip, filename, flashMB := "esp32s3", "firmware.json", uint32(16)
 	before, after, baud := "default-reset", "hard-reset", "460800"
 	switch board {
+	case "esp32":
+		chip, filename, flashMB = "esp32", "firmware-esp32.json", 4
 	case "esp32s31":
 		chip, filename = "esp32s31", "firmware-esp32s31.json"
 	case "sticks3":
@@ -264,8 +275,9 @@ func flashESP(cmd *cobra.Command, source, board, version, port string, erase, ma
 		return fmt.Errorf("identify %s: %w\n%s", board, err, strings.TrimSpace(string(probe)))
 	}
 	flashSize := espFlashSize.FindStringSubmatch(string(probe))
-	if board == "esp32s31" {
-		if !strings.Contains(string(probe), "ESP32-S31") || len(flashSize) == 0 || flashSize[1]+"MB" != img.Size {
+	if board == "esp32" || board == "esp32s31" {
+		if (board == "esp32s31" && !strings.Contains(string(probe), "ESP32-S31")) ||
+			len(flashSize) == 0 || flashSize[1]+"MB" != img.Size {
 			return fmt.Errorf("expected an %s board with %d MB flash", board, flashMB)
 		}
 	} else if !espPSRAM.Match(probe) || len(flashSize) == 0 || flashSize[1]+"MB" != img.Size ||

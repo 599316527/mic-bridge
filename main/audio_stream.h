@@ -5,6 +5,7 @@
 #ifdef ESP_PLATFORM
 #include "esp_err.h"
 esp_err_t audio_stream_init(void);
+esp_err_t audio_stream_start_clock(void);
 #endif
 typedef enum { AUDIO_SOURCE_BLE, AUDIO_SOURCE_USB, AUDIO_SOURCE_SPEAKER, AUDIO_SOURCE_OFFLINE } audio_source_t;
 enum { AUDIO_COMMAND_SAMPLE_RATE = 7, AUDIO_COMMAND_FORMAT = 8, AUDIO_COMMAND_BEGIN_STEREO = 9,

@@ -10,11 +10,14 @@
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "nvs.h"
 #include "usb_microphone.h"
-#if CONFIG_IDF_TARGET_ESP32S31
+#if CONFIG_BT_HFP_CLIENT_ENABLE
 #include "ble_audio.h"
 #include "device_identity.h"
+#endif
+#if CONFIG_IDF_TARGET_ESP32S31
 #include "s31_screen.h"
 #endif
 #if CONFIG_MICBRIDGE_STICKS3
@@ -24,7 +27,7 @@
 
 static stream_core_t stream;
 static audio_source_t owner;
-static audio_source_t selected_source;
+static _Atomic audio_source_t selected_source;
 static audio_source_t previous_stream_source;
 static atomic_uint formats[] = { AUDIO_DEFAULT_FORMAT, AUDIO_DEFAULT_FORMAT,
                                  AUDIO_FORMAT(AUDIO_USB_SAMPLE_RATE, 1), AUDIO_DEFAULT_FORMAT };
@@ -199,8 +202,13 @@ static bool select_offline_format(void)
 
 esp_err_t audio_stream_init(void)
 {
+#if CONFIG_IDF_TARGET_ESP32
+    const size_t capacity = 48 * 1024;
+    uint8_t *data = heap_caps_malloc(capacity, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+#else
     const size_t capacity = 4 * 1024 * 1024;
     uint8_t *data = heap_caps_malloc(capacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
     if (data == NULL) {
         return ESP_ERR_NO_MEM;
     }
@@ -235,6 +243,31 @@ esp_err_t audio_stream_init(void)
     select_offline_format();
     return ESP_OK;
 }
+
+static void playback_clock_task(void *arg)
+{
+    (void)arg;
+    TickType_t last_wake = xTaskGetTickCount();
+    while (1) {
+        audio_stream_clock();
+        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(1));
+    }
+}
+
+esp_err_t audio_stream_start_clock(void)
+{
+    return xTaskCreatePinnedToCore(playback_clock_task, "audio_clock", 3072,
+                                  NULL, 10, NULL, 0) == pdPASS ?
+           ESP_OK : ESP_ERR_NO_MEM;
+}
+
+#if CONFIG_IDF_TARGET_ESP32
+bool audio_stream_source_ready(audio_source_t source)
+{
+    return (source == AUDIO_SOURCE_BLE || source == AUDIO_SOURCE_OFFLINE) &&
+        source == atomic_load(&selected_source);
+}
+#endif
 
 void audio_stream_lock(void)
 {
@@ -414,7 +447,7 @@ stream_result_t audio_stream_command(audio_source_t source, uint8_t opcode, uint
     } else if (opcode == 1 || opcode == AUDIO_COMMAND_BEGIN_STEREO || opcode == AUDIO_COMMAND_BEGIN_OPUS) {
         const bool compressed = opcode == AUDIO_COMMAND_BEGIN_OPUS;
         const uint32_t channels = opcode == 1 ? 1 : 2;
-        if (selected_source == source && usb_microphone_source_ready(source) &&
+        if (selected_source == source && audio_stream_source_ready(source) &&
             (compressed || AUDIO_FORMAT_CHANNELS(current_format) == channels)) {
             result = stream_audio_begin(&stream, argument, current_format, compressed);
             if (result == STREAM_OK) {
@@ -509,7 +542,7 @@ void audio_stream_clock(void)
         audio_stream_format(AUDIO_SOURCE_OFFLINE) : stream.format;
     const size_t packet_bytes = AUDIO_FORMAT_RATE(output_format) * AUDIO_FORMAT_CHANNELS(output_format) * 2u / 1000u;
     if (selected_source == AUDIO_SOURCE_OFFLINE) {
-        if (usb_microphone_source_ready(AUDIO_SOURCE_OFFLINE)) {
+        if (audio_stream_source_ready(AUDIO_SOURCE_OFFLINE)) {
             offline_audio_render(output_format, packet, packet_bytes);
             const uint32_t next = offline_audio_format();
             if (next && next != output_format) {
@@ -536,6 +569,8 @@ void audio_stream_clock(void)
     if (selected_source != AUDIO_SOURCE_OFFLINE || offline_audio_is_playing()) {
         s31_record_waveform(packet, packet_bytes);
     }
+#endif
+#if CONFIG_BT_HFP_CLIENT_ENABLE
     if (device_bt_mic_enabled()) {
         if (packet_bytes > 0) {
             bt_mic_feed(packet, packet_bytes, output_format);

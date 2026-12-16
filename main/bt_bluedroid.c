@@ -360,7 +360,7 @@ static esp_err_t classic_bt_mic_init(void)
     ESP_ERROR_CHECK(esp_hf_client_register_callback(hf_client_cb));
     ESP_ERROR_CHECK(esp_hf_client_init());
     ESP_ERROR_CHECK(esp_hf_client_register_data_callback(hf_client_incoming_cb, hf_client_outgoing_cb));
-    ESP_LOGI(TAG, "Classic Bluetooth HFP microphone ready: %s (BLE disabled)",
+    ESP_LOGI(TAG, "Classic Bluetooth HFP microphone ready: %s",
              device_identity()->microphone_name);
     return ESP_OK;
 }
@@ -388,7 +388,9 @@ enum {
     IDX_CHAR_CHANNELS,       IDX_VAL_CHANNELS,
     IDX_CHAR_STORE,          IDX_VAL_STORE,
     IDX_CHAR_STORE_SEGMENTS, IDX_VAL_STORE_SEGMENTS,
+#if CONFIG_IDF_TARGET_ESP32S31
     IDX_CHAR_MIC_MODE,       IDX_VAL_MIC_MODE,
+#endif
     IDX_CHAR_LIVE_STATUS,    IDX_VAL_LIVE_STATUS,
     IDX_COUNT,
 };
@@ -418,7 +420,9 @@ static const uint8_t uuid_store[16]          = AUDIO_UUID_BYTES(0x0c);
 static const uint8_t uuid_store_segments[16] = AUDIO_UUID_BYTES(0x0d);
 static const uint8_t uuid_pairing[16]        = AUDIO_UUID_BYTES(0x0f);
 static const uint8_t uuid_pairing_cfg[16]    = AUDIO_UUID_BYTES(0x10);
+#if CONFIG_IDF_TARGET_ESP32S31
 static const uint8_t uuid_mic_mode[16]       = AUDIO_UUID_BYTES(0x11);
+#endif
 static const uint8_t uuid_live_status[16]    = AUDIO_UUID_BYTES(0x12);
 
 #define DECL_CHAR(prop_ptr) \
@@ -459,8 +463,10 @@ static const esp_gatts_attr_db_t gatt_db[IDX_COUNT] = {
     [IDX_VAL_STORE]           = VAL_CHAR(uuid_store, ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, 512),
     [IDX_CHAR_STORE_SEGMENTS] = DECL_CHAR(&prop_rw),
     [IDX_VAL_STORE_SEGMENTS]  = VAL_CHAR(uuid_store_segments, ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, OFFLINE_SEGMENTS_SIZE),
+#if CONFIG_IDF_TARGET_ESP32S31
     [IDX_CHAR_MIC_MODE]       = DECL_CHAR(&prop_rw),
     [IDX_VAL_MIC_MODE]        = VAL_CHAR(uuid_mic_mode, ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, 1),
+#endif
     [IDX_CHAR_LIVE_STATUS]    = DECL_CHAR(&prop_read),
     [IDX_VAL_LIVE_STATUS]     = VAL_CHAR(uuid_live_status, ESP_GATT_PERM_READ, AUDIO_LIVE_STATUS_SIZE),
 };
@@ -496,7 +502,7 @@ static void encode_status(uint8_t value[AUDIO_STATUS_SIZE])
 {
     const uint16_t mtu = (uint16_t)atomic_load(&link_mtu);
     const bool mtu_ready = mtu > 23 || atomic_load(&link_step) >= 3;
-    const bool ready = mtu_ready && usb_microphone_source_ready(AUDIO_SOURCE_BLE);
+    const bool ready = mtu_ready && audio_stream_source_ready(AUDIO_SOURCE_BLE);
     audio_protocol_status(value, last_result, mtu, ready, AUDIO_SOURCE_BLE);
 }
 
@@ -522,8 +528,10 @@ static void configure_link(void *arg)
         ESP_LOGI(TAG, "request data length: %d", esp_ble_gap_set_pkt_data_len(peer_bda, 251));
         break;
     case 1:
+#if CONFIG_BT_BLE_50_FEATURES_SUPPORTED
         ESP_LOGI(TAG, "request 2M PHY: %d", esp_ble_gap_set_preferred_phy(peer_bda, 0,
             ESP_BLE_GAP_PHY_2M_PREF_MASK, ESP_BLE_GAP_PHY_2M_PREF_MASK, ESP_BLE_GAP_PHY_OPTIONS_NO_PREF));
+#endif
         break;
     case 2: {
         esp_ble_conn_update_params_t params = {
@@ -567,10 +575,12 @@ static void ble_gap_cb(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *par
         ESP_LOGI(TAG, "interval=%u x 1.25 ms status=%d", param->update_conn_params.conn_int,
                  param->update_conn_params.status);
         break;
+#if CONFIG_BT_BLE_50_FEATURES_SUPPORTED
     case ESP_GAP_BLE_PHY_UPDATE_COMPLETE_EVT:
         ESP_LOGI(TAG, "PHY tx=%u rx=%u status=%u", param->phy_update.tx_phy,
                  param->phy_update.rx_phy, param->phy_update.status);
         break;
+#endif
     case ESP_GAP_BLE_SET_PKT_LENGTH_COMPLETE_EVT:
         ESP_LOGI(TAG, "data length tx=%u rx=%u status=%u", param->pkt_data_length_cmpl.params.tx_len,
                  param->pkt_data_length_cmpl.params.rx_len, param->pkt_data_length_cmpl.status);
@@ -648,10 +658,12 @@ static void handle_gatts_read(esp_gatt_if_t gatts_if, const esp_ble_gatts_cb_par
         case IDX_VAL_STORE_SEGMENTS:
             rsp.attr_value.len = (uint16_t)audio_protocol_store_segments(store_sector, rsp.attr_value.value);
             break;
+#if CONFIG_IDF_TARGET_ESP32S31
         case IDX_VAL_MIC_MODE:
             rsp.attr_value.value[0] = device_mic_mode_saved();
             rsp.attr_value.len = 1;
             break;
+#endif
         case IDX_VAL_LIVE_STATUS:
             audio_protocol_live_status(rsp.attr_value.value);
             rsp.attr_value.len = AUDIO_LIVE_STATUS_SIZE;
@@ -760,10 +772,12 @@ static void handle_gatts_write(esp_gatt_if_t gatts_if, const esp_ble_gatts_cb_pa
             if (len != 2) status = ESP_GATT_INVALID_ATTR_LEN;
             else store_sector = (uint16_t)(value[0] | ((uint16_t)value[1] << 8));
             break;
+#if CONFIG_IDF_TARGET_ESP32S31
         case IDX_VAL_MIC_MODE:
             if (len != 1) status = ESP_GATT_INVALID_ATTR_LEN;
             else if (!device_mic_mode_store(value[0])) status = ESP_GATT_ERROR;
             break;
+#endif
         default:
             status = ESP_GATT_WRITE_NOT_PERMIT;
             break;
@@ -783,7 +797,12 @@ static void gatts_cb(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble
         const char *name = device_identity()->bluetooth_name;
         ESP_ERROR_CHECK(esp_ble_gap_set_device_name(name));
         uint8_t adv_raw[21] = {
-            0x02, ESP_BLE_AD_TYPE_FLAG, ESP_BLE_ADV_FLAG_GEN_DISC | ESP_BLE_ADV_FLAG_BREDR_NOT_SPT,
+            0x02, ESP_BLE_AD_TYPE_FLAG,
+#if CONFIG_IDF_TARGET_ESP32
+            ESP_BLE_ADV_FLAG_GEN_DISC,
+#else
+            ESP_BLE_ADV_FLAG_GEN_DISC | ESP_BLE_ADV_FLAG_BREDR_NOT_SPT,
+#endif
             0x11, ESP_BLE_AD_TYPE_128SRV_CMPL,
         };
         memcpy(adv_raw + 5, uuid_service, sizeof(uuid_service));
@@ -864,7 +883,9 @@ static esp_err_t ble_gatt_server_init(void)
     ESP_ERROR_CHECK(esp_timer_create(&link_cfg, &link_timer));
     const esp_timer_create_args_t ack_cfg = { .callback = notify_audio_ack, .name = "ble_ack" };
     ESP_ERROR_CHECK(esp_timer_create(&ack_cfg, &audio_ack_timer));
-    ESP_ERROR_CHECK(esp_bt_gap_set_scan_mode(ESP_BT_NON_CONNECTABLE, ESP_BT_NON_DISCOVERABLE));
+    if (!device_bt_mic_enabled()) {
+        ESP_ERROR_CHECK(esp_bt_gap_set_scan_mode(ESP_BT_NON_CONNECTABLE, ESP_BT_NON_DISCOVERABLE));
+    }
     ESP_ERROR_CHECK(esp_ble_gap_register_callback(ble_gap_cb));
     ESP_ERROR_CHECK(esp_ble_gatts_register_callback(gatts_cb));
     ESP_ERROR_CHECK(esp_ble_gatt_set_local_mtu(517));
@@ -881,8 +902,12 @@ esp_err_t ble_audio_init(void)
     esp_bluedroid_config_t bluedroid_cfg = BT_BLUEDROID_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_bluedroid_init_with_cfg(&bluedroid_cfg));
     ESP_ERROR_CHECK(esp_bluedroid_enable());
+#if CONFIG_IDF_TARGET_ESP32
+    ESP_ERROR_CHECK(classic_bt_mic_init());
+#else
     if (device_bt_mic_enabled()) {
         return classic_bt_mic_init();
     }
+#endif
     return ble_gatt_server_init();
 }

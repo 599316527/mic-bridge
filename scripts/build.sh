@@ -22,6 +22,7 @@ docker run --rm \
 for action do
     case "$action" in
         build|all)
+            sh "$project_dir/scripts/build-esp32.sh"
             sh "$project_dir/scripts/build-sticks3.sh"
             sh "$project_dir/scripts/build-esp32s31.sh"
             sh "$project_dir/scripts/build-rp2040.sh"

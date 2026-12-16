@@ -80,7 +80,11 @@ bool offline_opus_init(void *workspace, size_t size)
 {
     const size_t required = sizeof(*pcm) + (size_t)opus_decoder_get_size(2);
 #ifndef MICBRIDGE_RP2040
+#if CONFIG_IDF_TARGET_ESP32
+    workspace = heap_caps_malloc(required, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+#else
     workspace = heap_caps_malloc(required, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
     size = required;
     if (!workspace) return false;
 #endif

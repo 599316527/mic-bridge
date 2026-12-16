@@ -1,7 +1,7 @@
 #include "audio_protocol.h"
 #include "device_identity.h"
 #include "usb_microphone.h"
-#if CONFIG_IDF_TARGET_ESP32S31
+#if CONFIG_BT_HFP_CLIENT_ENABLE
 #include "ble_audio.h"
 #endif
 
@@ -58,7 +58,7 @@ void audio_protocol_profile(uint8_t value[AUDIO_PROFILE_SIZE], audio_source_t so
     const uint32_t rate = AUDIO_FORMAT_RATE(audio_stream_format(source));
     value[0] = rate;
     value[1] = rate >> 8;
-    value[2] = usb_microphone_source_ready(source);
+    value[2] = audio_stream_source_ready(source);
 }
 
 bool audio_protocol_rename(const uint8_t *suffix, size_t length)
@@ -203,7 +203,7 @@ void audio_protocol_status(uint8_t value[AUDIO_STATUS_SIZE], stream_result_t res
     const stream_core_t s = audio_stream_status();
     value[0] = source == AUDIO_SOURCE_USB ? 6 : 5;
     value[1] = s.state;
-#if CONFIG_IDF_TARGET_ESP32S31
+#if CONFIG_BT_HFP_CLIENT_ENABLE
     value[2] = s.usb_active || bt_mic_audio_active();
 #else
     value[2] = s.usb_active;
@@ -233,7 +233,7 @@ void audio_protocol_live_status(uint8_t value[AUDIO_LIVE_STATUS_SIZE])
     if (device_usb_mic_enabled()) flags |= 0x01u;
     if (info.usb_active) flags |= 0x02u;
     if (device_bt_mic_enabled()) flags |= 0x04u;
-#if CONFIG_IDF_TARGET_ESP32S31
+#if CONFIG_BT_HFP_CLIENT_ENABLE
     if (bt_mic_is_connected()) flags |= 0x08u;
     if (bt_mic_audio_active()) flags |= 0x10u;
     const uint32_t bt_rate_khz = bt_mic_audio_rate() / 1000u;

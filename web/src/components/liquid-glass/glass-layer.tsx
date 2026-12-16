@@ -158,6 +158,8 @@ export type GlassLayerProps = {
    * while pressed) or `merged` (one body). Changing it animates the split or the merge. Default `none`.
    */
   droplet?: GlassDroplet
+  /** When `false`, pressing the host keeps an `apart` droplet separated instead of pulling it in while held. Default `true`. */
+  dropletOnPress?: boolean
   /** Clear glass: how much of the tint covers the backdrop (0 = invisible, 1 = solid). */
   tint?: number
   /** Clear glass: frost the backdrop with a blur of this many px, like CSS `blur()` (default 0: sharp). */
@@ -509,6 +511,7 @@ export function GlassStyles() {
 export function GlassLayer({
   material = 'clear',
   droplet = 'none',
+  dropletOnPress = true,
   tint = 0.6,
   blur = 0,
   backdrop,
@@ -528,6 +531,8 @@ export function GlassLayer({
   // The droplet mode changes without rebuilding the glass, so the change itself animates.
   const dropletRef = useRef(droplet)
   dropletRef.current = droplet
+  const dropletOnPressRef = useRef(dropletOnPress)
+  dropletOnPressRef.current = dropletOnPress
   // The room in the picture of the page, each way (`slack`), as two numbers: an object written in place is a new one on every render.
   const roomX = Math.max(0, typeof slack === 'number' ? slack : (slack.x ?? 0))
   const roomY = Math.max(0, typeof slack === 'number' ? slack : (slack.y ?? 0))
@@ -729,7 +734,7 @@ export function GlassLayer({
         const b = stepSpring(growX, hov, SPRINGS.hoverX, dt)
         const c = stepSpring(growY, hov, SPRINGS.hoverY, dt)
         const d = stepSpring(scale, target, SPRINGS.press, dt)
-        const apart = dropletRef.current === 'apart' && view.visible && !pressed
+        const apart = dropletRef.current === 'apart' && view.visible && (!pressed || !dropletOnPressRef.current)
         const row = buds.length > 0
         let e = hasDroplet ? stepSpring(drop, apart ? 1 : 0, row ? (apart ? SPRINGS.budBody : SPRINGS.budIn) : apart ? SPRINGS.dropletOut : SPRINGS.dropletIn, dt) : false
         // The row: the body pulls back first, then the droplets come out, one a moment after the other.

@@ -9,7 +9,7 @@ import {
 } from "@tabler/icons-react";
 import type { ConnectionKind } from "./api";
 import { GlassButton } from "./components/liquid-glass/glass-button";
-import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from "./components/liquid-glass/glass-button-group";
+import { GlassLayer, GlassSwap } from "./components/liquid-glass/glass-layer";
 import { DeviceCapsule } from "./device-capsule";
 import { FileName } from "./file-name";
 import type { FirmwareVersions } from "./firmware-version";
@@ -22,6 +22,93 @@ import { Waveform } from "./waveform";
 
 const zeroWaveform = new Uint8Array(512);
 type PlayerState = ReturnType<typeof player.snapshot>;
+
+// Droplet geometry for h=40 (`size-10`): GlassLayer separates by `h * (1 + DROPLET_GAP)` = 50px,
+// so expanding the trailing spacer by 50px keeps the primary pill symmetrically padded in both states.
+const BODY_PAD = 20;
+const DROP_PULL = 50;
+const transportEase = "duration-300 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none";
+
+/**
+ * Stream / pause body with a Stop droplet: while a stream is active the droplet splits off the
+ * body's end; once stopped it melts back into the body and disappears (the ActionButton motion).
+ */
+function StreamTransport({
+  playing,
+  loading,
+  canToggle,
+  stopVisible,
+  canStop,
+  toggleLabel,
+  stopLabel,
+  groupLabel,
+  onToggle,
+  onStop,
+}: {
+  readonly playing: boolean;
+  readonly loading: boolean;
+  readonly canToggle: boolean;
+  readonly stopVisible: boolean;
+  readonly canStop: boolean;
+  readonly toggleLabel: string;
+  readonly stopLabel: string;
+  readonly groupLabel: string;
+  readonly onToggle: () => void;
+  readonly onStop: () => void;
+}) {
+  const icon = loading
+    ? <IconLoader2 className="animate-spin" aria-hidden="true" />
+    : playing
+      ? <IconPlayerPauseFilled aria-hidden="true" />
+      : <IconBroadcast aria-hidden="true" />;
+  return (
+    <div
+      role="group"
+      aria-label={groupLabel}
+      data-glass-host=""
+      data-glass-tempo="quick"
+      className={`relative inline-flex h-10 shrink-0 items-center rounded-full text-sm font-semibold whitespace-nowrap select-none text-white transition-colors ${transportEase} ${
+        playing
+          ? "bg-emerald-600 shadow-[0_6px_18px_rgba(16,185,129,0.28)] dark:bg-emerald-500"
+          : "bg-[#007aff] shadow-[0_6px_18px_rgba(0,122,255,0.25)] dark:bg-[#0a84ff]"
+      }`}
+    >
+      <GlassLayer material="tinted" droplet={stopVisible ? "apart" : "merged"} dropletOnPress={false} />
+      <button
+        type="button"
+        aria-label={toggleLabel}
+        title={toggleLabel}
+        disabled={!canToggle}
+        onClick={onToggle}
+        className="inline-flex h-10 cursor-pointer items-center justify-center gap-2 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0"
+        style={{ paddingInline: BODY_PAD }}
+      >
+        <GlassSwap>{icon}</GlassSwap>
+        <GlassSwap>{toggleLabel}</GlassSwap>
+      </button>
+      <span
+        aria-hidden="true"
+        className={`shrink-0 transition-[width] ${transportEase}`}
+        style={{ width: stopVisible ? DROP_PULL : 0 }}
+      />
+      <button
+        type="button"
+        data-glass-drop=""
+        aria-label={stopLabel}
+        title={stopLabel}
+        aria-hidden={!stopVisible || undefined}
+        tabIndex={stopVisible ? 0 : -1}
+        disabled={!stopVisible || !canStop}
+        onClick={onStop}
+        className={`absolute top-0 right-0 flex size-10 cursor-pointer items-center justify-center rounded-full outline-none transition-opacity focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed [&_svg]:size-4 [&_svg]:shrink-0 ${transportEase} ${
+          stopVisible ? "opacity-100 disabled:opacity-40" : "pointer-events-none opacity-0"
+        }`}
+      >
+        <IconPlayerStopFilled aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
 
 export function StreamView({
   state,
@@ -46,6 +133,7 @@ export function StreamView({
   const playbackAction = playing ? messages.pause : messages.stream;
   const canTogglePlay = online && !loading && !state.controlling && state.tracks.length > 0;
   const canStop = !state.controlling && state.phase !== "idle" && state.phase !== "done";
+  const stopVisible = state.phase !== "idle" && state.phase !== "done";
 
   return (
     <div className="flex flex-1 flex-col">
@@ -69,41 +157,18 @@ export function StreamView({
           </div>
 
           <div className="justify-self-center">
-            <GlassButtonGroup
-              size="md"
-              material="tinted"
-              aria-label={messages.controls}
-              className={
-                playing
-                  ? "bg-emerald-600 text-white shadow-[0_6px_18px_rgba(16,185,129,0.28)] dark:bg-emerald-500"
-                  : "bg-[#007aff] text-white shadow-[0_6px_18px_rgba(0,122,255,0.25)] dark:bg-[#0a84ff]"
-              }
-            >
-              <GlassButtonGroupItem
-                aria-label={playbackAction}
-                title={playbackAction}
-                disabled={!canTogglePlay}
-                onClick={() => void player.togglePlayback()}
-              >
-                {loading ? (
-                  <IconLoader2 className="animate-spin" aria-hidden="true" />
-                ) : playing ? (
-                  <IconPlayerPauseFilled aria-hidden="true" />
-                ) : (
-                  <IconBroadcast aria-hidden="true" />
-                )}
-                <span>{playbackAction}</span>
-              </GlassButtonGroupItem>
-              <GlassButtonGroupSeparator />
-              <GlassButtonGroupItem
-                reveal={messages.stop}
-                aria-label={messages.stop}
-                disabled={!canStop}
-                onClick={() => void player.stop()}
-              >
-                <IconPlayerStopFilled aria-hidden="true" />
-              </GlassButtonGroupItem>
-            </GlassButtonGroup>
+            <StreamTransport
+              playing={playing}
+              loading={loading}
+              canToggle={canTogglePlay}
+              stopVisible={stopVisible}
+              canStop={canStop}
+              toggleLabel={playbackAction}
+              stopLabel={messages.stop}
+              groupLabel={messages.controls}
+              onToggle={() => void player.togglePlayback()}
+              onStop={() => void player.stop()}
+            />
           </div>
 
           <div className="flex justify-self-start md:justify-self-end">

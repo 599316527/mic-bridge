@@ -557,15 +557,15 @@ void sticks3_screen_overlay(uint16_t *pixels, const uint8_t *font, const sticks3
         break;
     case STICKS3_MENU_ABOUT: {
         text_width_or_draw(pixels, font, "关于", 2, 2, 1, TEXT);
-        char flash[16], psram[16], usb_ids[sizeof("FFFF:FFFF")];
-        snprintf(flash, sizeof(flash), "%" PRIu32 " MiB", menu->about.flash_mib);
-        snprintf(psram, sizeof(psram), "%" PRIu32 " MiB", menu->about.psram_mib);
+        char memory[32], usb_ids[sizeof("FFFF:FFFF")];
+        snprintf(memory, sizeof(memory), "%" PRIu32 " / %" PRIu32 " MiB",
+                 menu->about.flash_mib, menu->about.psram_mib);
         snprintf(usb_ids, sizeof(usb_ids), "%04X:%04X", (unsigned)menu->about.vid, (unsigned)menu->about.pid);
-        const char *const labels[] = {"固件版本", "机型", "芯片", "序列号", "Flash", "PSRAM", "VID/PID"};
+        const char *const labels[] = {"固件版本", "机型", "芯片", "序列号", "Flash/PSRAM", "VID/PID"};
         const char *const values[] = {menu->about.firmware_version, "M5Stack StickS3", "ESP32-S3",
-                                      menu->about.serial, flash, psram, usb_ids};
+                                      menu->about.serial, memory, usb_ids};
         for (unsigned i = 0; i < sizeof(labels) / sizeof(*labels); i++) {
-            menu_row(pixels, font, 20 + FONT_HEIGHT * i, false, labels[i], values[i], 0);
+            menu_row(pixels, font, 20 + (FONT_HEIGHT + 3) * i, false, labels[i], values[i], 0);
         }
         break;
     }

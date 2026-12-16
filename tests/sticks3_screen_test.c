@@ -282,7 +282,7 @@ int main(void)
     sticks3_menu_t about = {
         .page = STICKS3_MENU_ROOT, .selected = STICKS3_ROOT_VOLUME,
         .about = {
-            .firmware_version = "0.3.1", .serial = "14C19FD5528C", .flash_mib = 8, .psram_mib = 8,
+            .firmware_version = "0.3.1", .serial = "14C19FD5528C", .flash_mib = 8, .psram_mib = 2,
             .vid = 0x303a, .pid = 0x8456,
         },
     };
@@ -395,24 +395,34 @@ int main(void)
         for (unsigned x = 0; x < 32; x++) about_ink += pixel(x, y) != selected_background;
     }
     assert(about_ink > 40);
-    const sticks3_audio_view_t usb_ids = {.offline_mode = true, .offline = {.name = "303A:8456"}};
-    sticks3_screen_draw(&screen, pixels, font, &usb_ids, 0);
-    memcpy(origin, pixels, sizeof(origin));
     about.page = STICKS3_MENU_ABOUT;
     sticks3_screen_overlay(pixels, font, &view, &about, 0);
-    for (unsigned i = 0; i < 7; i++) {
+    enum { ABOUT_TOP = 20, ABOUT_ROW_HEIGHT = 19 };
+    for (unsigned i = 0; i < 6; i++) {
         unsigned label_ink = 0, value_ink = 0;
-        for (unsigned y = 20 + 16 * i; y < 36 + 16 * i; y++) {
+        const unsigned top = ABOUT_TOP + ABOUT_ROW_HEIGHT * i;
+        for (unsigned y = top; y < top + 16; y++) {
             for (unsigned x = 14; x < 78; x++) label_ink += pixel(x, y) != menu_background;
             for (unsigned x = 120; x < STICKS3_WIDTH; x++) value_ink += pixel(x, y) != menu_background;
         }
         assert(label_ink > 0 && value_ink > 0);
+        for (unsigned y = top + 16; y < top + ABOUT_ROW_HEIGHT; y++) {
+            for (unsigned x = 0; x < STICKS3_WIDTH; x++) assert(pixel(x, y) == menu_background);
+        }
     }
-    const unsigned usb_ids_width = strlen(usb_ids.offline.name) * 8;
-    for (unsigned y = 0; y < 16; y++) {
-        for (unsigned x = 0; x < usb_ids_width; x++) {
-            assert((pixel(STICKS3_WIDTH - usb_ids_width + x, 116 + y) != menu_background) ==
-                   (origin[(1 + y) * STICKS3_WIDTH + x] != 0));
+    const char *const about_values[] = {"8 / 2 MiB", "303A:8456"};
+    for (unsigned i = 0; i < 2; i++) {
+        sticks3_audio_view_t expected = {.offline_mode = true};
+        strcpy(expected.offline.name, about_values[i]);
+        sticks3_screen_draw(&screen, pixels, font, &expected, 0);
+        memcpy(origin, pixels, sizeof(origin));
+        sticks3_screen_overlay(pixels, font, &view, &about, 0);
+        const unsigned width = strlen(about_values[i]) * 8;
+        for (unsigned y = 0; y < 16; y++) {
+            for (unsigned x = 0; x < width; x++) {
+                assert((pixel(STICKS3_WIDTH - width + x, ABOUT_TOP + ABOUT_ROW_HEIGHT * (4 + i) + y) != menu_background) ==
+                       (origin[(1 + y) * STICKS3_WIDTH + x] != 0));
+            }
         }
     }
 

@@ -15,9 +15,9 @@ static atomic_uchar leds;
 static atomic_uchar sent_call_action;
 
 // The TinyUSB task owns the advertised mode and the input report state.
-static bool mute_absolute, hook_active;
+static bool mute_absolute, hook_active, absolute_mute_value;
 static uint8_t input_report;
-static bool action_pending;
+static bool action_pending, absolute_mute_release_pending;
 static sticks3_hid_action_t pending_action, call_action_in_flight;
 
 void sticks3_hid_init(void)
@@ -60,8 +60,10 @@ void sticks3_hid_reset(void)
 {
     atomic_store(&leds, 0);
     hook_active = false;
+    absolute_mute_value = false;
     input_report = 0;
     action_pending = false;
+    absolute_mute_release_pending = false;
     call_action_in_flight = STICKS3_HID_NO_ACTION;
     atomic_store(&sent_call_action, STICKS3_HID_NO_ACTION);
 }
@@ -83,24 +85,47 @@ static bool send_input(uint8_t report)
     return true;
 }
 
+static uint8_t input_baseline(void)
+{
+    return (hook_active ? INPUT_HOOK : 0) | (mute_absolute && absolute_mute_value ? INPUT_MUTE : 0);
+}
+
 static void service_input(void)
 {
     if (!tud_hid_ready()) return;
-    const uint8_t baseline = hook_active ? INPUT_HOOK : 0;
-    if (input_report != baseline) {
+    const uint8_t baseline = input_baseline();
+    if (absolute_mute_release_pending) {
+        // Repeat the press target even if the host LED changed in between.
+        const uint8_t release = (baseline & ~INPUT_MUTE) | (input_report & INPUT_MUTE);
+        if (send_input(release)) absolute_mute_release_pending = false;
+        return;
+    }
+    uint8_t changed = input_report ^ baseline;
+    // An absolute mute level can follow the host LED without generating an input event.
+    if (mute_absolute) changed &= ~INPUT_MUTE;
+    if (changed) {
         send_input(baseline);
         return;
     }
     if (!action_pending) return;
     action_pending = false;
     if (pending_action == STICKS3_HID_TOGGLE_MUTE) {
-        send_input(baseline | INPUT_MUTE);
+        if (mute_absolute) {
+            const bool mute = !(sticks3_hid_leds() & STICKS3_HID_LED_MUTE);
+            const uint8_t report = (baseline & ~INPUT_MUTE) | (mute ? INPUT_MUTE : 0);
+            if (send_input(report)) {
+                absolute_mute_value = mute;
+                absolute_mute_release_pending = true;
+            }
+        } else {
+            send_input(baseline | INPUT_MUTE);
+        }
         return;
     }
     const uint8_t state = sticks3_hid_leds();
     if (!(state & STICKS3_HID_LED_RING) || (state & STICKS3_HID_LED_OFF_HOOK) || hook_active) return;
     const bool answer = pending_action == STICKS3_HID_ANSWER;
-    if (send_input(answer ? INPUT_HOOK : INPUT_DROP)) {
+    if (send_input(baseline | (answer ? INPUT_HOOK : INPUT_DROP))) {
         hook_active = answer;
         call_action_in_flight = pending_action;
     }
@@ -133,7 +158,7 @@ uint16_t tud_hid_get_report_cb(uint8_t instance, uint8_t report_id, hid_report_t
                                uint8_t *buffer, uint16_t size)
 {
     if (instance || report_id != STICKS3_HID_REPORT_ID || size < 1) return 0;
-    if (type == HID_REPORT_TYPE_INPUT) buffer[0] = hook_active ? INPUT_HOOK : 0;
+    if (type == HID_REPORT_TYPE_INPUT) buffer[0] = input_baseline();
     else if (type == HID_REPORT_TYPE_OUTPUT) buffer[0] = sticks3_hid_leds();
     else return 0;
     return 1;
@@ -151,6 +176,7 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
     if (report_id != STICKS3_HID_REPORT_ID || size != 1) return;
     const uint8_t next = buffer[0] & (STICKS3_HID_LED_RING | STICKS3_HID_LED_OFF_HOOK | STICKS3_HID_LED_MUTE);
     const uint8_t previous = atomic_exchange(&leds, next);
+    if (mute_absolute) absolute_mute_value = next & STICKS3_HID_LED_MUTE;
     const bool call_ended = (previous & STICKS3_HID_LED_OFF_HOOK) && !(next & STICKS3_HID_LED_OFF_HOOK);
     const bool new_ring = !(previous & STICKS3_HID_LED_RING) && (next & STICKS3_HID_LED_RING);
     if (((previous ^ next) & STICKS3_HID_LED_RING) && pending_action != STICKS3_HID_TOGGLE_MUTE) {
@@ -180,6 +206,7 @@ void tud_hid_report_failed_cb(uint8_t instance, hid_report_type_t type, const ui
     (void)size;
     if (type != HID_REPORT_TYPE_INPUT) return;
     call_action_in_flight = STICKS3_HID_NO_ACTION;
+    absolute_mute_release_pending = false;
     input_report = UINT8_MAX;
     service_input();
 }

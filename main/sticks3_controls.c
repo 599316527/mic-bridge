@@ -2,7 +2,8 @@
 
 #include <stdlib.h>
 
-enum { SIDE_LONG_PRESS_MS = 600, ORIENTATION_MIN_GRAVITY = 9000, ORIENTATION_SAMPLES = 4 };
+enum { SIDE_LONG_PRESS_MS = 600, SIDE_DOUBLE_CLICK_MS = 280,
+       ORIENTATION_MIN_GRAVITY = 9000, ORIENTATION_SAMPLES = 4 };
 
 void sticks3_buttons_init(sticks3_buttons_t *buttons, bool primary, bool side)
 {
@@ -20,21 +21,44 @@ static bool debounce(sticks3_key_t *key, bool pressed)
     return changed;
 }
 
-unsigned sticks3_buttons_update(sticks3_buttons_t *buttons, bool primary, bool side, bool screen_off, uint32_t now)
+unsigned sticks3_buttons_update(sticks3_buttons_t *buttons, bool primary, bool side, bool screen_off,
+                                sticks3_button_mode_t mode, uint32_t now)
 {
     unsigned events = 0;
+    if (mode != buttons->mode) {
+        if (mode == STICKS3_BUTTONS_RING || buttons->mode == STICKS3_BUTTONS_RING) buttons->primary.armed = false;
+        buttons->mode = mode;
+        buttons->side_click_pending = false;
+        buttons->side.armed = false;
+    }
+    if (buttons->side_click_pending && !buttons->side.held &&
+        now - buttons->side_released_ms >= SIDE_DOUBLE_CLICK_MS) {
+        events |= STICKS3_SIDE_SINGLE;
+        buttons->side_click_pending = false;
+    }
     const bool side_changed = debounce(&buttons->side, side);
     if (side_changed && side) {
         buttons->side.armed = true;
         buttons->side_pressed_ms = now;
     } else if (side_changed && buttons->side.armed) {
-        events |= now - buttons->side_pressed_ms >= SIDE_LONG_PRESS_MS ? STICKS3_SIDE_LONG : STICKS3_SIDE_SINGLE;
+        if (now - buttons->side_pressed_ms >= SIDE_LONG_PRESS_MS) {
+            events |= STICKS3_SIDE_LONG;
+        } else if (mode != STICKS3_BUTTONS_HOME) {
+            events |= STICKS3_SIDE_SINGLE;
+        } else if (buttons->side_click_pending) {
+            events |= STICKS3_SIDE_DOUBLE;
+            buttons->side_click_pending = false;
+        } else {
+            buttons->side_click_pending = true;
+            buttons->side_released_ms = now;
+        }
         buttons->side.armed = false;
     }
     if (buttons->side.held && buttons->side.armed && now - buttons->side_pressed_ms >= SIDE_LONG_PRESS_MS) {
         events |= STICKS3_SIDE_LONG;
         buttons->side.armed = false;
     }
+    if (events & STICKS3_SIDE_LONG) buttons->side_click_pending = false;
     if (debounce(&buttons->primary, primary)) {
         if (primary && screen_off) {
             buttons->primary.armed = false;

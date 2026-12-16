@@ -10,6 +10,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "tusb.h"
+#if CONFIG_MICBRIDGE_STICKS3
+#include "sticks3_hid.h"
+#endif
 
 enum { USB_SPEAKER_FUNCTION = 1 };
 
@@ -65,6 +68,9 @@ static void update_profile(void)
 static void reconnect_profile(void *arg)
 {
     (void)arg;
+#if CONFIG_MICBRIDGE_STICKS3
+    sticks3_hid_apply_mute_mode();
+#endif
     update_profile();
     tud_connect();
 }
@@ -81,17 +87,24 @@ static void apply_profile(void *arg)
     const audio_source_t source = audio_stream_selected_source();
     const uint32_t format = audio_stream_format(source);
     const uint32_t next = format << 2 | (uint32_t)source;
-    if (!previous || previous == next) return;
+    bool hid_changed = false;
+#if CONFIG_MICBRIDGE_STICKS3
+    hid_changed = sticks3_hid_requested_mute_absolute() != sticks3_hid_mute_absolute();
+#endif
+    if (!previous || (previous == next && !hid_changed)) return;
     if (!device_usb_mic_enabled()) {
         atomic_store(&microphone_profile, next);
         return;
     }
     const audio_source_t previous_source = previous & 3u;
-    if (previous >> 2 == format && previous_source != AUDIO_SOURCE_SPEAKER && source != AUDIO_SOURCE_SPEAKER) {
+    if (!hid_changed && previous >> 2 == format && previous_source != AUDIO_SOURCE_SPEAKER && source != AUDIO_SOURCE_SPEAKER) {
         atomic_store(&microphone_profile, next);
         return;
     }
     tud_disconnect();
+#if CONFIG_MICBRIDGE_STICKS3
+    sticks3_hid_reset();
+#endif
     atomic_store(&microphone_profile, 0);
     atomic_store(&speaker_audio_at_ms, 0);
     speaker_mic_active = false;
@@ -146,6 +159,9 @@ esp_err_t usb_microphone_init(void)
         return error;
     }
     update_profile();
+#if CONFIG_MICBRIDGE_STICKS3
+    sticks3_hid_init();
+#endif
     if (!tusb_init()) {
         return ESP_FAIL;
     }
@@ -286,6 +302,9 @@ bool tud_audio_set_itf_close_EP_cb(uint8_t rhport, const tusb_control_request_t 
 
 void tud_umount_cb(void)
 {
+#if CONFIG_MICBRIDGE_STICKS3
+    sticks3_hid_reset();
+#endif
     reset_mic_frame();
     speaker_mic_active = false;
     atomic_store(&speaker_audio_at_ms, 0);

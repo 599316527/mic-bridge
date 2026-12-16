@@ -25,6 +25,19 @@ typedef struct {
 #include "esp_err.h"
 esp_err_t device_identity_init(void);
 #endif
+
+#ifdef MICBRIDGE_RP2040
+#define DEVICE_USB_VENDOR_ID 0xcafe
+#define DEVICE_USB_PRODUCT_ID 0x4030
+#else
+#define DEVICE_USB_VENDOR_ID 0x303a
+#if CONFIG_MICBRIDGE_STICKS3
+#define DEVICE_USB_PRODUCT_ID 0x8456 // Espressif PID allocated to MicBridge.
+#else
+#define DEVICE_USB_PRODUCT_ID 0x4001
+#endif
+#endif
+
 const device_identity_t *device_identity(void);
 void device_identity_format_names(device_identity_t *identity);
 bool device_name_valid(const uint8_t *value, size_t length);

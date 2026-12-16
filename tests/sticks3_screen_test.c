@@ -1,4 +1,5 @@
 #include "sticks3_screen.h"
+#include "sticks3_hid.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -11,6 +12,34 @@ static uint16_t origin[STICKS3_WIDTH * 18];
 static uint16_t pixel(unsigned x, unsigned y)
 {
     return pixels[y * STICKS3_WIDTH + x];
+}
+
+static void assert_smoothed_icon(unsigned x, unsigned y, unsigned size, uint16_t color)
+{
+    unsigned solid = 0, edge = 0;
+    for (unsigned row = y; row < y + size; row++) {
+        for (unsigned col = x; col < x + size; col++) {
+            const uint16_t value = pixel(col, row);
+            solid += value == color;
+            edge += value && value != color;
+        }
+    }
+    assert(solid > 0 && edge > 0);
+}
+
+static void assert_status_icon_bounds(unsigned slot_x)
+{
+    unsigned left = 24, right = 0, top = 24, bottom = 0;
+    for (unsigned y = 0; y < 24; y++) {
+        for (unsigned x = 0; x < 24; x++) {
+            if (!pixel(slot_x + x, 20 + y)) continue;
+            if (x < left) left = x;
+            if (x > right) right = x;
+            if (y < top) top = y;
+            if (y > bottom) bottom = y;
+        }
+    }
+    assert(left == 3 && right == 21 && top == 2 && bottom == 20);
 }
 
 static unsigned menu_value_pixels(unsigned row, uint16_t color)
@@ -55,10 +84,67 @@ int main(void)
         .waveform = { [60] = { .low = INT16_MIN, .high = INT16_MAX } },
     };
     sticks3_screen_draw(&screen, pixels, font, &view, 0);
-    assert(pixel(60, 18) && !pixel(59, 18) && !pixel(60, 17));
-    assert(pixel(60, 116) == pixel(60, 18));
+    assert(pixel(60, 46) && !pixel(59, 46) && !pixel(60, 45));
+    assert(pixel(60, 116) == pixel(60, 46));
     assert_footer(font, "02:27 loaded");
     for (unsigned x = 0; x < STICKS3_WIDTH; x++) assert(!pixel(x, STICKS3_HEIGHT - 1));
+    assert_smoothed_icon(212, 20, 24, 0x5eeb);
+    assert(!pixel(190, 29));
+    for (unsigned side = 0; side < 2; side++) {
+        for (unsigned offline = 0; offline < 2; offline++) {
+            enum { MIC_X = 212, STATUS_Y = 20, SIZE = 24, GREEN_MAX = 55, RED_MAX = 31 };
+            int green[SIZE][SIZE];
+            screen.primary_left = side == 1;
+            view.offline_mode = offline == 1;
+            for (unsigned muted = 0; muted < 2; muted++) {
+                screen.hid_leds = STICKS3_HID_LED_OFF_HOOK | (muted ? STICKS3_HID_LED_MUTE : 0);
+                sticks3_screen_draw(&screen, pixels, font, &view, 0);
+                assert_status_icon_bounds(184);
+                assert_status_icon_bounds(MIC_X);
+                assert_smoothed_icon(184, STATUS_Y, SIZE, 0x5eeb);
+                assert_smoothed_icon(MIC_X, STATUS_Y, SIZE, muted ? 0xf986 : 0x5eeb);
+                unsigned added_ink = 0;
+                for (unsigned y = 0; y < SIZE; y++) {
+                    for (unsigned x = 0; x < SIZE; x++) {
+                        const uint16_t value = pixel(MIC_X + x, STATUS_Y + y);
+                        if (!muted) {
+                            green[y][x] = (value >> 5) & 0x3f;
+                            continue;
+                        }
+                        // Compare coverage across colors, allowing RGB565 rounding.
+                        const int difference = (value >> 11) * GREEN_MAX - green[y][x] * RED_MAX;
+                        const int tolerance = (GREEN_MAX + RED_MAX) / 2;
+                        if (abs((int)x - (int)y - 1) > 3) assert(abs(difference) <= tolerance);
+                        added_ink += difference > tolerance;
+                    }
+                }
+                if (muted) assert(added_ink > 0);
+            }
+        }
+    }
+    view.offline_mode = false;
+    sticks3_menu_t call = {.hid_leds = STICKS3_HID_LED_RING};
+    assert(pixel(0, 134));
+    sticks3_screen_overlay(pixels, font, &view, &call, 0);
+    assert(pixel(26, 33) == 0x5eeb && !pixel(146, 33));
+    assert_smoothed_icon(36, 43, 48, 0x5eeb);
+    assert_smoothed_icon(156, 43, 48, 0xf986);
+    assert(pixel(0, 0) == 0xff40 && pixel(239, 0) == 0xff40);
+    assert(!pixel(0, 134) && !pixel(239, 134) && !pixel(0, 30));
+    call.reject_call = true;
+    sticks3_screen_overlay(pixels, font, &view, &call, 500);
+    assert(!pixel(26, 33) && pixel(146, 33) == 0xf986);
+    assert(!pixel(0, 0) && !pixel(239, 0));
+    call.toast = "已发送拒接请求";
+    sticks3_screen_overlay(pixels, font, &view, &call, 500);
+    assert(pixel(146, 99) == 0xf986 && !pixel(120, 106) && pixel(120, 107));
+    unsigned call_toast_ink = 0;
+    for (unsigned y = 111; y < 127; y++) {
+        for (unsigned x = 64; x < 176; x++) call_toast_ink += pixel(x, y) == 0xffff;
+    }
+    assert(call_toast_ink > 50);
+    screen = (sticks3_screen_t){0};
+    sticks3_screen_draw(&screen, pixels, font, &view, 0);
     const sticks3_menu_t toast = {.toast = "已恢复播放"};
     sticks3_screen_overlay(pixels, font, &view, &toast, 0);
     assert_footer(font, "02:27 loaded");
@@ -97,25 +183,25 @@ int main(void)
     };
     sticks3_screen_draw(&screen, pixels, font, &view, 100);
     assert(!pixel(239, 45));
-    assert(pixel(60, 36) && !pixel(60, 35));
-    assert(pixel(113, 76) == 0xffff && pixel(127, 76) == 0xffff && pixel(120, 76) != 0xffff);
+    assert(pixel(60, 46) && !pixel(60, 45));
+    assert(pixel(113, 81) == 0xffff && pixel(127, 81) == 0xffff && pixel(120, 81) != 0xffff);
     assert_footer(font, "00:16" "                    " "01:04");
     for (unsigned x = 0; x < STICKS3_WIDTH; x++) {
         assert(pixel(x, 134) == pixel(x < 60 ? 0 : 239, 134));
     }
     assert(pixel(59, 134) != pixel(60, 134));
     uint16_t arrow[16][28];
-    for (unsigned y = 0; y < 16; y++) memcpy(arrow[y], pixels + (36 + y) * STICKS3_WIDTH + 212, sizeof(arrow[y]));
+    for (unsigned y = 0; y < 16; y++) memcpy(arrow[y], pixels + (46 + y) * STICKS3_WIDTH + 212, sizeof(arrow[y]));
     for (unsigned side = 0; side < 2; side++) {
         screen.primary_left = side == 1;
         sticks3_screen_draw(&screen, pixels, font, &view, 100);
-        assert(pixel(0, 76) == pixel(60, 76) && pixel(239, 76) == pixel(60, 76));
+        assert(pixel(0, 81) == pixel(60, 81) && pixel(239, 81) == pixel(60, 81));
         unsigned arrow_ink = 0;
         unsigned text_ink = 0;
-        for (unsigned y = 36; y < 116; y++) {
+        for (unsigned y = 46; y < 116; y++) {
             for (unsigned x = 0; x < 28; x++) {
                 const bool ink = pixel(x + (side ? 0 : 212), y) == 0xffff;
-                if (y < 52) arrow_ink += ink;
+                if (y < 60) arrow_ink += ink;
                 else text_ink += ink;
                 assert(pixel(x + (side ? 212 : 0), y) != 0xffff);
             }
@@ -123,7 +209,7 @@ int main(void)
         assert(arrow_ink > 0 && text_ink > 40);
     }
     bool arrow_differs = false;
-    for (unsigned y = 0; y < 16; y++) arrow_differs |= memcmp(arrow[y], pixels + (36 + y) * STICKS3_WIDTH, sizeof(arrow[y])) != 0;
+    for (unsigned y = 0; y < 16; y++) arrow_differs |= memcmp(arrow[y], pixels + (46 + y) * STICKS3_WIDTH, sizeof(arrow[y])) != 0;
     assert(arrow_differs);
     screen.primary_left = false;
     sticks3_screen_draw(&screen, pixels, font, &view, 100);
@@ -151,7 +237,7 @@ int main(void)
     view.offline.count = 1;
     strcpy(view.offline.name, "环境录音.wav");
     sticks3_screen_draw(&screen, pixels, font, &view, 20000);
-    assert(pixel(60, 36) && !pixel(59, 36));
+    assert(pixel(60, 46) && !pixel(59, 46));
     assert(!pixel(239, 0) && !pixel(239, 45));
     assert_footer(font, "00:17" "                    " "01:04");
     memcpy(origin, pixels, sizeof(origin));
@@ -195,7 +281,10 @@ int main(void)
 
     sticks3_menu_t about = {
         .page = STICKS3_MENU_ROOT, .selected = STICKS3_ROOT_VOLUME,
-        .about = {.firmware_version = "0.3.1", .serial = "14C19FD5528C", .flash_mib = 8, .psram_mib = 8},
+        .about = {
+            .firmware_version = "0.3.1", .serial = "14C19FD5528C", .flash_mib = 8, .psram_mib = 8,
+            .vid = 0x303a, .pid = 0x8456,
+        },
     };
     const sticks3_audio_view_t first_root_label = {.offline_mode = true, .offline = {.name = "扬声器同步输出"}};
     sticks3_screen_draw(&screen, pixels, font, &first_root_label, 0);
@@ -256,6 +345,27 @@ int main(void)
         }
     }
 
+    sticks3_menu_t hid = {.page = STICKS3_MENU_HID};
+    sticks3_screen_overlay(pixels, font, &view, &hid, 0);
+    uint16_t values[STICKS3_HID_SETTING_COUNT][16][32];
+    for (unsigned i = 0; i < STICKS3_HID_SETTING_COUNT; i++) {
+        for (unsigned y = 0; y < 16; y++) {
+            memcpy(values[i][y], pixels + (23 + 20 * i + y) * STICKS3_WIDTH + STICKS3_WIDTH - 32,
+                   sizeof(values[i][y]));
+        }
+    }
+    hid.mute_absolute = true;
+    hid.ring_audible = true;
+    sticks3_screen_overlay(pixels, font, &view, &hid, 0);
+    for (unsigned i = 0; i < STICKS3_HID_SETTING_COUNT; i++) {
+        bool value_changed = false;
+        for (unsigned y = 0; y < 16; y++) {
+            value_changed |= memcmp(values[i][y], pixels + (23 + 20 * i + y) * STICKS3_WIDTH + STICKS3_WIDTH - 32,
+                                    sizeof(values[i][y])) != 0;
+        }
+        assert(value_changed);
+    }
+
     sticks3_menu_t mic = {.page = STICKS3_MENU_ROOT, .selected = STICKS3_ROOT_MIC_VOLUME};
     const char *const mic_values[] = {"100%", "25%", "50%", "75%"};
     for (unsigned i = 0; i < STICKS3_MIC_VOLUME_COUNT; i++) {
@@ -285,15 +395,25 @@ int main(void)
         for (unsigned x = 0; x < 32; x++) about_ink += pixel(x, y) != selected_background;
     }
     assert(about_ink > 40);
+    const sticks3_audio_view_t usb_ids = {.offline_mode = true, .offline = {.name = "303A:8456"}};
+    sticks3_screen_draw(&screen, pixels, font, &usb_ids, 0);
+    memcpy(origin, pixels, sizeof(origin));
     about.page = STICKS3_MENU_ABOUT;
     sticks3_screen_overlay(pixels, font, &view, &about, 0);
-    for (unsigned i = 0; i < 6; i++) {
+    for (unsigned i = 0; i < 7; i++) {
         unsigned label_ink = 0, value_ink = 0;
-        for (unsigned y = 23 + 18 * i; y < 39 + 18 * i; y++) {
+        for (unsigned y = 20 + 16 * i; y < 36 + 16 * i; y++) {
             for (unsigned x = 14; x < 78; x++) label_ink += pixel(x, y) != menu_background;
             for (unsigned x = 120; x < STICKS3_WIDTH; x++) value_ink += pixel(x, y) != menu_background;
         }
         assert(label_ink > 0 && value_ink > 0);
+    }
+    const unsigned usb_ids_width = strlen(usb_ids.offline.name) * 8;
+    for (unsigned y = 0; y < 16; y++) {
+        for (unsigned x = 0; x < usb_ids_width; x++) {
+            assert((pixel(STICKS3_WIDTH - usb_ids_width + x, 116 + y) != menu_background) ==
+                   (origin[(1 + y) * STICKS3_WIDTH + x] != 0));
+        }
     }
 
     const sticks3_menu_t timeout = {

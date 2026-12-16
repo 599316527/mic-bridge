@@ -8,4 +8,5 @@
 esp_err_t sticks3_speaker_start(void);
 bool sticks3_speaker_enabled(void);
 void sticks3_speaker_set(bool enable, unsigned volume);
+void sticks3_speaker_ring(bool active);
 void sticks3_speaker_feed(const uint8_t *packet, size_t bytes, uint32_t format);

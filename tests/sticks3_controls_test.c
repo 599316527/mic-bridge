@@ -5,8 +5,8 @@
 
 static unsigned side(sticks3_buttons_t *buttons, bool pressed, uint32_t now)
 {
-    assert(!sticks3_buttons_update(buttons, false, pressed, false, now));
-    return sticks3_buttons_update(buttons, false, pressed, false, now + 20);
+    assert(!sticks3_buttons_update(buttons, false, pressed, false, STICKS3_BUTTONS_HOME, now));
+    return sticks3_buttons_update(buttons, false, pressed, false, STICKS3_BUTTONS_HOME, now + 20);
 }
 
 int main(void)
@@ -14,42 +14,69 @@ int main(void)
     sticks3_buttons_t buttons;
     sticks3_buttons_init(&buttons, false, false);
     assert(!side(&buttons, true, 20));
-    assert(side(&buttons, false, 80) == STICKS3_SIDE_SINGLE);
+    assert(!side(&buttons, false, 80));
     assert(!side(&buttons, true, 120));
-    assert(side(&buttons, false, 180) == STICKS3_SIDE_SINGLE);
+    assert(side(&buttons, false, 180) == STICKS3_SIDE_DOUBLE);
     assert(!side(&buttons, true, 220));
-    assert(!sticks3_buttons_update(&buttons, false, true, false, 839));
-    assert(sticks3_buttons_update(&buttons, false, true, false, 840) == STICKS3_SIDE_LONG);
-    assert(!sticks3_buttons_update(&buttons, false, true, false, 900));
+    assert(!sticks3_buttons_update(&buttons, false, true, false, STICKS3_BUTTONS_HOME, 839));
+    assert(sticks3_buttons_update(&buttons, false, true, false, STICKS3_BUTTONS_HOME, 840) == STICKS3_SIDE_LONG);
+    assert(!sticks3_buttons_update(&buttons, false, true, false, STICKS3_BUTTONS_HOME, 900));
     assert(!side(&buttons, false, 920));
     assert(!side(&buttons, true, 1000));
-    assert(!sticks3_buttons_update(&buttons, false, false, false, 1598));
-    assert(sticks3_buttons_update(&buttons, false, false, false, 1599) == STICKS3_SIDE_SINGLE);
-    assert(!sticks3_buttons_update(&buttons, true, false, false, 2000));
-    assert(!sticks3_buttons_update(&buttons, true, false, false, 2020));
-    assert(!sticks3_buttons_update(&buttons, false, false, false, 2060));
-    assert(sticks3_buttons_update(&buttons, false, false, false, 2080) == STICKS3_PRIMARY);
+    assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 1598));
+    assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 1599));
+    assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 1878));
+    assert(sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 1879) == STICKS3_SIDE_SINGLE);
+    assert(!sticks3_buttons_update(&buttons, true, false, false, STICKS3_BUTTONS_HOME, 2000));
+    assert(!sticks3_buttons_update(&buttons, true, false, false, STICKS3_BUTTONS_HOME, 2020));
+    assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 2060));
+    assert(sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 2080) == STICKS3_PRIMARY);
+
+    // Ringing cancels a pending normal click and each ring selection click is immediate.
+    assert(!side(&buttons, true, 2120));
+    assert(!side(&buttons, false, 2180));
+    for (uint32_t now = 2240; now <= 2320; now += 80) {
+        assert(!sticks3_buttons_update(&buttons, false, true, false, STICKS3_BUTTONS_RING, now));
+        assert(!sticks3_buttons_update(&buttons, false, true, false, STICKS3_BUTTONS_RING, now + 20));
+        assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_RING, now + 40));
+        assert(sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_RING, now + 60) == STICKS3_SIDE_SINGLE);
+    }
+    assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 2500));
+
+    // Starting a ring during a primary press must never answer on its release.
+    assert(!sticks3_buttons_update(&buttons, true, false, false, STICKS3_BUTTONS_HOME, 2520));
+    assert(!sticks3_buttons_update(&buttons, true, false, false, STICKS3_BUTTONS_HOME, 2540));
+    assert(!sticks3_buttons_update(&buttons, true, false, false, STICKS3_BUTTONS_RING, 2560));
+    assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_RING, 2580));
+    assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_RING, 2600));
+
+    for (uint32_t now = 2700; now <= 2780; now += 80) {
+        assert(!sticks3_buttons_update(&buttons, false, true, false, STICKS3_BUTTONS_MENU, now));
+        assert(!sticks3_buttons_update(&buttons, false, true, false, STICKS3_BUTTONS_MENU, now + 20));
+        assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_MENU, now + 40));
+        assert(sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_MENU, now + 60) == STICKS3_SIDE_SINGLE);
+    }
 
     sticks3_buttons_t held;
     sticks3_buttons_init(&held, false, true);
-    assert(!sticks3_buttons_update(&held, false, true, false, 1000));
+    assert(!sticks3_buttons_update(&held, false, true, false, STICKS3_BUTTONS_HOME, 1000));
     assert(!side(&held, false, 1100));
     assert(!side(&held, true, UINT32_MAX - 400));
-    assert(!sticks3_buttons_update(&held, false, true, false, 218));
-    assert(sticks3_buttons_update(&held, false, true, false, 219) == STICKS3_SIDE_LONG);
+    assert(!sticks3_buttons_update(&held, false, true, false, STICKS3_BUTTONS_HOME, 218));
+    assert(sticks3_buttons_update(&held, false, true, false, STICKS3_BUTTONS_HOME, 219) == STICKS3_SIDE_LONG);
     assert(!side(&held, false, 240));
 
     sticks3_screen_idle_t woken = {.off = true};
-    assert(!sticks3_buttons_update(&buttons, true, false, true, 60000));
-    const unsigned wake = sticks3_buttons_update(&buttons, true, false, true, 60020);
+    assert(!sticks3_buttons_update(&buttons, true, false, true, STICKS3_BUTTONS_HOME, 60000));
+    const unsigned wake = sticks3_buttons_update(&buttons, true, false, true, STICKS3_BUTTONS_HOME, 60020);
     assert(wake == STICKS3_WAKE);
     assert(sticks3_screen_idle_update(&woken, STICKS3_SCREEN_1_MINUTE, wake, 60020) == 0 && !woken.off);
-    assert(!sticks3_buttons_update(&buttons, false, false, false, 60060));
-    assert(!sticks3_buttons_update(&buttons, false, false, false, 60080));
-    assert(!sticks3_buttons_update(&buttons, true, false, false, 60100));
-    assert(!sticks3_buttons_update(&buttons, true, false, false, 60120));
-    assert(!sticks3_buttons_update(&buttons, false, false, false, 60160));
-    const unsigned action = sticks3_buttons_update(&buttons, false, false, false, 60180);
+    assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 60060));
+    assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 60080));
+    assert(!sticks3_buttons_update(&buttons, true, false, false, STICKS3_BUTTONS_HOME, 60100));
+    assert(!sticks3_buttons_update(&buttons, true, false, false, STICKS3_BUTTONS_HOME, 60120));
+    assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 60160));
+    const unsigned action = sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 60180);
     assert(sticks3_screen_idle_update(&woken, STICKS3_SCREEN_1_MINUTE, action, 60180) == STICKS3_PRIMARY);
 
     const uint32_t timeouts[] = {60000, 120000, 300000};
@@ -152,5 +179,5 @@ int main(void)
     idle.off = true;
     assert(sticks3_screen_idle_update(&idle, STICKS3_SCREEN_1_MINUTE, STICKS3_SHAKE, 30200) == STICKS3_SHAKE);
     assert(!idle.off);
-    puts("sticks3_controls: buttons, screen timeout, shutdown, orientation and shake detection passed");
+    puts("sticks3_controls: button gestures, call selection, screen timeout, shutdown, orientation and shake passed");
 }

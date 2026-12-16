@@ -5,11 +5,14 @@
 #include "sticks3_controls.h"
 
 typedef enum { STICKS3_MENU_CLOSED, STICKS3_MENU_ROOT,
-               STICKS3_MENU_TRACKS, STICKS3_MENU_STORAGE, STICKS3_MENU_HELP, STICKS3_MENU_ABOUT } sticks3_menu_page_t;
+               STICKS3_MENU_TRACKS, STICKS3_MENU_STORAGE, STICKS3_MENU_HID,
+               STICKS3_MENU_HELP, STICKS3_MENU_ABOUT } sticks3_menu_page_t;
 enum { STICKS3_ROOT_SPEAKER, STICKS3_ROOT_VOLUME, STICKS3_ROOT_MIC_VOLUME, STICKS3_ROOT_SHAKE, STICKS3_ROOT_TRACKS,
        STICKS3_ROOT_SCREEN_TIMEOUT, STICKS3_ROOT_SHUTDOWN,
        STICKS3_ROOT_BATTERY, STICKS3_ROOT_ORIENTATION,
-       STICKS3_ROOT_WAVEFORM, STICKS3_ROOT_STORAGE, STICKS3_ROOT_HELP, STICKS3_ROOT_ABOUT, STICKS3_ROOT_COUNT };
+       STICKS3_ROOT_WAVEFORM, STICKS3_ROOT_STORAGE, STICKS3_ROOT_HID, STICKS3_ROOT_HELP, STICKS3_ROOT_ABOUT,
+       STICKS3_ROOT_COUNT };
+enum { STICKS3_HID_MUTE_MODE, STICKS3_HID_RING_ALERT, STICKS3_HID_SETTING_COUNT };
 enum { STICKS3_MENU_TRACK_ROWS = 5 };
 
 typedef struct {
@@ -26,6 +29,8 @@ typedef struct {
     int battery_percent;
     unsigned selected, root_selected, volume;
     bool speaker, shake_enabled, direction_locked;
+    bool mute_absolute, reject_call, ring_audible;
+    uint8_t hid_leds;
     uint32_t selected_at, toast_at;
     const char *toast;
     struct {
@@ -39,6 +44,7 @@ typedef struct {
     struct {
         const char *firmware_version, *serial;
         uint32_t flash_mib, psram_mib;
+        uint16_t vid, pid;
     } about;
 } sticks3_menu_t;
 

@@ -10,6 +10,7 @@ typedef struct {
     uint32_t title_started_ms;
     uint32_t track_index;
     bool primary_left;
+    uint8_t hid_leds;
 } sticks3_screen_t;
 
 void sticks3_screen_draw(sticks3_screen_t *screen, uint16_t *pixels, const uint8_t *font,

@@ -297,7 +297,8 @@ Offline playback shows the file name, audio format, elapsed and total time,
 and a progress bar. Long file names scroll left, with a three-second pause at
 the start of each loop.
 
-Tap the side button (**KEY2**) once for the next track or hold it for 600 ms to
+On the main screen, tap the side button (**KEY2**) once to toggle microphone
+mute over USB HID, tap it twice for the next track, or hold it for 600 ms to
 open the menu. In the menu, a single side-button press moves the selection, a
 long press goes back, and **KEY1** confirms. The menu keeps playback running. Use
 **扬声器同步输出** to monitor the microphone feed through the built-in speaker,

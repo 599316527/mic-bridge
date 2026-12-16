@@ -2,6 +2,7 @@
 #include "device_identity.h"
 #include "sticks3_board.h"
 #include "sticks3_controls.h"
+#include "sticks3_hid.h"
 #include "sticks3_screen.h"
 #include "sticks3_speaker.h"
 
@@ -28,11 +29,13 @@ static const char *TAG = "sticks3-display";
 static const char *const screen_timeout_key = "screen_timeout";
 static const char *const shutdown_timeout_key = "shutdown_time";
 static const char *const shake_key = "speaker_shake";
+static const char *const ring_alert_key = "ring_audible";
 extern const uint8_t sticks3_font[] asm("_binary_sticks3_font_bin_start");
 
 static TaskHandle_t display;
 static sticks3_buttons_t buttons;
 static atomic_bool screen_off;
+static atomic_bool menu_open;
 
 static uint8_t load_setting(nvs_handle_t settings, const char *key, unsigned count)
 {
@@ -52,9 +55,11 @@ static void save_setting(nvs_handle_t settings, const char *key, uint8_t value)
 
 void sticks3_display_poll_buttons(uint32_t now_ms)
 {
+    const sticks3_button_mode_t mode = (sticks3_hid_leds() & STICKS3_HID_LED_RING) ? STICKS3_BUTTONS_RING :
+        (atomic_load(&menu_open) ? STICKS3_BUTTONS_MENU : STICKS3_BUTTONS_HOME);
     const unsigned events = sticks3_buttons_update(&buttons, gpio_get_level(GPIO_NUM_11) == 0,
                                                    gpio_get_level(GPIO_NUM_12) == 0,
-                                                   atomic_load(&screen_off), now_ms);
+                                                   atomic_load(&screen_off), mode, now_ms);
     if (events) xTaskNotify(display, events, eSetBits);
 }
 
@@ -130,12 +135,15 @@ static void display_task(void *arg)
     ESP_ERROR_CHECK(esp_flash_get_size(NULL, &flash_bytes));
     sticks3_menu_t menu = {
         .waveform_speed = STICKS3_WAVE_MEDIUM,
+        .mute_absolute = sticks3_hid_requested_mute_absolute(),
         .battery_percent = -1,
         .about = {
             .firmware_version = esp_app_get_description()->version,
             .serial = device_identity()->serial,
             .flash_mib = flash_bytes / (1024 * 1024),
             .psram_mib = esp_psram_get_size() / (1024 * 1024),
+            .vid = DEVICE_USB_VENDOR_ID,
+            .pid = DEVICE_USB_PRODUCT_ID,
         },
     };
     nvs_handle_t settings;
@@ -143,6 +151,7 @@ static void display_task(void *arg)
     menu.screen_timeout = load_setting(settings, screen_timeout_key, STICKS3_SCREEN_TIMEOUT_COUNT);
     menu.shutdown_timeout = load_setting(settings, shutdown_timeout_key, STICKS3_SHUTDOWN_TIMEOUT_COUNT);
     menu.shake_enabled = load_setting(settings, shake_key, 2);
+    menu.ring_audible = load_setting(settings, ring_alert_key, 2);
 
     sticks3_orientation_t orientation = {0};
     sticks3_shake_t shake = {0};
@@ -165,6 +174,14 @@ static void display_task(void *arg)
         const uint32_t now = esp_timer_get_time() / 1000;
         uint32_t events = 0;
         xTaskNotifyWait(0, UINT32_MAX, &events, 0);
+        const uint8_t hid_leds = sticks3_hid_leds();
+        const bool ringing = hid_leds & STICKS3_HID_LED_RING;
+        if ((menu.hid_leds ^ hid_leds) & STICKS3_HID_LED_RING) {
+            sticks3_speaker_ring(ringing && menu.ring_audible);
+            menu.reject_call = false;
+            events &= STICKS3_WAKE;
+        }
+        menu.hid_leds = hid_leds;
         int16_t xyz[3];
         const bool update_orientation = !idle.off && now - last_orientation >= 80;
         const bool motion_read = imu_result == ESP_OK && (menu.shake_enabled || update_orientation) &&
@@ -175,12 +192,17 @@ static void display_task(void *arg)
             last_power_poll = now;
             on_battery = menu.shutdown_timeout != STICKS3_SHUTDOWN_NEVER && sticks3_on_battery();
         }
-        const bool active = events || (poll_power && (!gpio_get_level(GPIO_NUM_11) || !gpio_get_level(GPIO_NUM_12)));
+        const bool active = ringing || (hid_leds & STICKS3_HID_LED_OFF_HOOK) || events ||
+            (poll_power && (!gpio_get_level(GPIO_NUM_11) || !gpio_get_level(GPIO_NUM_12)));
         if (sticks3_shutdown_due(&shutdown, menu.shutdown_timeout, on_battery, active, now) && poll_power) {
             ESP_ERROR_CHECK_WITHOUT_ABORT(sticks3_power_off());
             shutdown.last_activity_ms = now;
         }
         const bool was_off = idle.off;
+        if (ringing) {
+            idle.last_activity_ms = now;
+            if (was_off) events |= STICKS3_WAKE;
+        }
         events = sticks3_screen_idle_update(&idle, menu.screen_timeout, events, now);
         if (idle.off) {
             if (!was_off) {
@@ -200,7 +222,13 @@ static void display_task(void *arg)
         const sticks3_screen_timeout_t previous_screen = menu.screen_timeout;
         const sticks3_shutdown_timeout_t previous_shutdown = menu.shutdown_timeout;
         const bool previous_shake = menu.shake_enabled;
+        const bool previous_mute_absolute = menu.mute_absolute;
+        const bool previous_ring_audible = menu.ring_audible;
         sticks3_menu_update(&menu, &view, events, now);
+        atomic_store(&menu_open, menu.page != STICKS3_MENU_CLOSED);
+        if (menu.mute_absolute != previous_mute_absolute && !sticks3_hid_set_mute_absolute(menu.mute_absolute)) {
+            menu.mute_absolute = previous_mute_absolute;
+        }
         if (menu.page == STICKS3_MENU_ROOT && (poll_power || was_off || previous_page != STICKS3_MENU_ROOT)) {
             menu.battery_percent = sticks3_battery_percent();
         }
@@ -214,12 +242,16 @@ static void display_task(void *arg)
             save_setting(settings, shake_key, menu.shake_enabled);
             shake = (sticks3_shake_t){0};
         }
+        if (menu.ring_audible != previous_ring_audible) {
+            save_setting(settings, ring_alert_key, menu.ring_audible);
+        }
         if (update_orientation && imu_result == ESP_OK) {
             if (motion_read) sticks3_orientation_update(&orientation, xyz, menu.direction_locked);
             last_orientation = now;
         }
         screen.primary_left = orientation.primary_left;
-        sticks3_screen_draw(&screen, pixels, sticks3_font, &view, now);
+        screen.hid_leds = hid_leds;
+        if (!ringing) sticks3_screen_draw(&screen, pixels, sticks3_font, &view, now);
         sticks3_screen_overlay(pixels, sticks3_font, &view, &menu, now);
         flush_frame(panel, done, pixels, dma, orientation.primary_left);
     }

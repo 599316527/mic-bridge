@@ -6,7 +6,43 @@
 #include "usb_audio_link.h"
 #include "usb_microphone.h"
 
-#define CONFIG_TOTAL_BYTES (TUD_CONFIG_DESC_LEN + MIC_DESCRIPTOR_BYTES + 9 + 7)
+#if CONFIG_MICBRIDGE_STICKS3
+#include "sticks3_hid.h"
+
+#define USB_HID_BYTES TUD_HID_INOUT_DESC_LEN
+#define USB_HID_INTERFACES 1
+enum { USB_HID_INTERFACE = 3, USB_HID_OUT = 0x04, USB_HID_IN = 0x84, USB_HID_PACKET_BYTES = 8 };
+
+#define TELEPHONY_REPORT(mute_flags) \
+    HID_USAGE_PAGE(HID_USAGE_PAGE_TELEPHONY), HID_USAGE(0x01), \
+    HID_COLLECTION(HID_COLLECTION_APPLICATION), \
+    HID_REPORT_ID(STICKS3_HID_REPORT_ID) \
+    HID_LOGICAL_MIN(0), HID_LOGICAL_MAX(1), HID_REPORT_SIZE(1), HID_REPORT_COUNT(1), \
+    HID_USAGE(0x20), HID_INPUT(HID_DATA | HID_VARIABLE | HID_ABSOLUTE), /* Hook Switch */ \
+    HID_USAGE(0x2f), HID_INPUT(HID_DATA | HID_VARIABLE | (mute_flags)), /* Phone Mute */ \
+    HID_USAGE(0x26), HID_INPUT(HID_DATA | HID_VARIABLE | HID_ABSOLUTE), /* Drop */ \
+    HID_REPORT_COUNT(5), HID_INPUT(HID_CONSTANT), \
+    HID_USAGE_PAGE(HID_USAGE_PAGE_LED), \
+    HID_USAGE(0x18), HID_USAGE(0x17), HID_USAGE(0x09), /* Ring, Off-Hook, Mute */ \
+    HID_REPORT_COUNT(3), HID_OUTPUT(HID_DATA | HID_VARIABLE | HID_ABSOLUTE), \
+    HID_REPORT_COUNT(5), HID_OUTPUT(HID_CONSTANT), \
+    HID_COLLECTION_END
+
+static const uint8_t telephony_relative[] = {TELEPHONY_REPORT(HID_RELATIVE)};
+static const uint8_t telephony_absolute[] = {TELEPHONY_REPORT(HID_ABSOLUTE)};
+_Static_assert(sizeof(telephony_relative) == sizeof(telephony_absolute), "HID report descriptor length mismatch");
+
+const uint8_t *tud_hid_descriptor_report_cb(uint8_t instance)
+{
+    (void)instance;
+    return sticks3_hid_mute_absolute() ? telephony_absolute : telephony_relative;
+}
+#else
+#define USB_HID_BYTES 0
+#define USB_HID_INTERFACES 0
+#endif
+
+#define CONFIG_TOTAL_BYTES (TUD_CONFIG_DESC_LEN + MIC_DESCRIPTOR_BYTES + 9 + 7 + USB_HID_BYTES)
 
 static tusb_desc_device_t device = {
     .bLength = sizeof(tusb_desc_device_t),
@@ -16,13 +52,8 @@ static tusb_desc_device_t device = {
     .bDeviceSubClass = MISC_SUBCLASS_COMMON,
     .bDeviceProtocol = MISC_PROTOCOL_IAD,
     .bMaxPacketSize0 = 64,
-#ifdef MICBRIDGE_RP2040
-    .idVendor = 0xcafe,
-    .idProduct = 0x4030,
-#else
-    .idVendor = 0x303a,
-    .idProduct = 0x4001,
-#endif
+    .idVendor = DEVICE_USB_VENDOR_ID,
+    .idProduct = DEVICE_USB_PRODUCT_ID,
     .iManufacturer = 1,
     .iProduct = 2,
     .iSerialNumber = 3,
@@ -30,7 +61,7 @@ static tusb_desc_device_t device = {
 };
 
 static uint8_t configuration[] = {
-    TUD_CONFIG_DESCRIPTOR(1, 3, 0, CONFIG_TOTAL_BYTES, 0, 250),
+    TUD_CONFIG_DESCRIPTOR(1, 3 + USB_HID_INTERFACES, 0, CONFIG_TOTAL_BYTES, 0, 250),
     TUD_AUDIO_DESC_IAD(0, 2, 0),
     TUD_AUDIO_DESC_STD_AC(0, 0, 0),
     TUD_AUDIO_DESC_CS_AC(0x0200, AUDIO_FUNC_MICROPHONE,
@@ -56,6 +87,10 @@ static uint8_t configuration[] = {
         USB_AUDIO_LINK_SUBCLASS, USB_AUDIO_LINK_PROTOCOL, 4,
     7, TUSB_DESC_ENDPOINT, USB_AUDIO_LINK_OUT, TUSB_XFER_BULK,
         U16_TO_U8S_LE(USB_AUDIO_LINK_MAX_PACKET), 0,
+#if CONFIG_MICBRIDGE_STICKS3
+    TUD_HID_INOUT_DESCRIPTOR(USB_HID_INTERFACE, 0, HID_ITF_PROTOCOL_NONE, sizeof(telephony_relative),
+                             USB_HID_OUT, USB_HID_IN, USB_HID_PACKET_BYTES, 5),
+#endif
 #ifdef ESP_PLATFORM
     TUD_AUDIO_DESC_IAD(USB_SPEAKER_CONTROL_INTERFACE, 2, USB_SPEAKER_STRING),
     TUD_AUDIO_DESC_STD_AC(USB_SPEAKER_CONTROL_INTERFACE, 0, USB_SPEAKER_STRING),
@@ -109,6 +144,10 @@ const uint8_t *tud_descriptor_device_cb(void)
     const uint8_t rate_index = rate == 48000 ? 3 : rate == 32000 ? 2 : rate == 24000 ? 1 : 0;
     const uint16_t version = usb_microphone_channels() == 2 ? 0x0130 : 0x0120;
     device.bcdDevice = version + (source == AUDIO_SOURCE_SPEAKER ? 8 : 4 * source + rate_index);
+#if CONFIG_MICBRIDGE_STICKS3
+    // Use a new USB revision for numbered HID reports and keep Rel and Abs distinct.
+    device.bcdDevice += sticks3_hid_mute_absolute() ? 0x0240 : 0x0200;
+#endif
 #if CONFIG_IDF_TARGET_ESP32S31
     if (!device_usb_mic_enabled()) {
         device.bDeviceClass = 0;
@@ -159,7 +198,7 @@ static uint8_t *build_configuration(uint8_t *desc, uint8_t descriptor_type, bool
     const uint16_t total = speaker ? sizeof(configuration) : CONFIG_TOTAL_BYTES;
     desc[2] = TU_U16_LOW(total);
     desc[3] = TU_U16_HIGH(total);
-    desc[4] = speaker ? 5 : 3;
+    desc[4] = (speaker ? 5 : 3) + USB_HID_INTERFACES;
 #endif
     return desc;
 }

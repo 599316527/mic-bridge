@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include "audio_protocol.h"
+#include "sticks3_hid.h"
 #include "sticks3_speaker.h"
 
 static void show_page(sticks3_menu_t *menu, sticks3_menu_page_t page, unsigned selected, uint32_t now)
@@ -92,6 +93,7 @@ static void primary_action(sticks3_menu_t *menu, const sticks3_audio_view_t *aud
         case STICKS3_ROOT_ORIENTATION: menu->direction_locked = !menu->direction_locked; break;
         case STICKS3_ROOT_STORAGE: show_page(menu, STICKS3_MENU_STORAGE, 0, now); break;
         case STICKS3_ROOT_WAVEFORM: menu->waveform_speed = (menu->waveform_speed + 1) % STICKS3_WAVE_SPEED_COUNT; break;
+        case STICKS3_ROOT_HID: show_page(menu, STICKS3_MENU_HID, STICKS3_HID_MUTE_MODE, now); break;
         case STICKS3_ROOT_HELP: show_page(menu, STICKS3_MENU_HELP, 0, now); break;
         case STICKS3_ROOT_ABOUT: show_page(menu, STICKS3_MENU_ABOUT, 0, now); break;
         }
@@ -99,6 +101,10 @@ static void primary_action(sticks3_menu_t *menu, const sticks3_audio_view_t *aud
     }
     case STICKS3_MENU_TRACKS:
         if (audio_stream_sticks3_select_track(menu->selected)) show_page(menu, STICKS3_MENU_CLOSED, 0, now);
+        break;
+    case STICKS3_MENU_HID:
+        if (menu->selected == STICKS3_HID_MUTE_MODE) menu->mute_absolute = !menu->mute_absolute;
+        else menu->ring_audible = !menu->ring_audible;
         break;
     case STICKS3_MENU_STORAGE:
     case STICKS3_MENU_ABOUT:
@@ -129,6 +135,13 @@ static void load_visible_tracks(sticks3_menu_t *menu, unsigned count)
 
 void sticks3_menu_update(sticks3_menu_t *menu, const sticks3_audio_view_t *audio, unsigned events, uint32_t now)
 {
+    if (menu->hid_leds & STICKS3_HID_LED_RING) {
+        if (events & STICKS3_SIDE_SINGLE) menu->reject_call = !menu->reject_call;
+        if (events & STICKS3_PRIMARY) {
+            sticks3_hid_action(menu->reject_call ? STICKS3_HID_REJECT : STICKS3_HID_ANSWER);
+        }
+        events &= STICKS3_SHAKE;
+    }
     menu->speaker = sticks3_speaker_enabled();
     if (menu->toast && now - menu->toast_at >= 1400) menu->toast = NULL;
     const unsigned root_rows = STICKS3_ROOT_COUNT - !audio->offline_mode;
@@ -141,16 +154,17 @@ void sticks3_menu_update(sticks3_menu_t *menu, const sticks3_audio_view_t *audio
         else show_page(menu, STICKS3_MENU_ROOT, menu->root_selected < root_rows ? menu->root_selected : 0, now);
         menu->toast = NULL;
     }
-    if (events & STICKS3_SIDE_SINGLE) {
-        if (menu->page == STICKS3_MENU_CLOSED) select_next_audio(menu, audio, now);
-        else {
-            unsigned count = 0;
-            if (menu->page == STICKS3_MENU_ROOT) count = root_rows;
-            if (menu->page == STICKS3_MENU_TRACKS) count = audio->offline.count;
-            if (count) {
-                menu->selected = (menu->selected + 1) % count;
-                menu->selected_at = now;
-            }
+    if (menu->page == STICKS3_MENU_CLOSED) {
+        if (events & STICKS3_SIDE_SINGLE) sticks3_hid_action(STICKS3_HID_TOGGLE_MUTE);
+        if (events & STICKS3_SIDE_DOUBLE) select_next_audio(menu, audio, now);
+    } else if (events & STICKS3_SIDE_SINGLE) {
+        unsigned count = 0;
+        if (menu->page == STICKS3_MENU_ROOT) count = root_rows;
+        if (menu->page == STICKS3_MENU_TRACKS) count = audio->offline.count;
+        if (menu->page == STICKS3_MENU_HID) count = STICKS3_HID_SETTING_COUNT;
+        if (count) {
+            menu->selected = (menu->selected + 1) % count;
+            menu->selected_at = now;
         }
     }
     if (events & STICKS3_PRIMARY) primary_action(menu, audio, now);
@@ -166,6 +180,11 @@ void sticks3_menu_update(sticks3_menu_t *menu, const sticks3_audio_view_t *audio
         audio_stream_lock();
         menu->storage = offline_audio_status();
         audio_stream_unlock();
+    }
+    const sticks3_hid_action_t sent_call_action = sticks3_hid_take_sent_call_action();
+    if (sent_call_action != STICKS3_HID_NO_ACTION) {
+        menu->toast = sent_call_action == STICKS3_HID_ANSWER ? "已发送接听请求" : "已发送拒接请求";
+        menu->toast_at = now;
     }
     menu->speaker = sticks3_speaker_enabled();
 }

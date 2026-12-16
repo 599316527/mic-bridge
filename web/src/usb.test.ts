@@ -8,6 +8,7 @@ test.each([
   { board: "ESP32-S3 legacy", vendorId: 0x303a, productId: 0x4001, rate: 48000, capacity: 4194304, configurable: false },
   { board: "RP2040 legacy", vendorId: 0xcafe, productId: 0x4030, rate: 16000, capacity: 192000, configurable: false },
   { board: "ESP32-S3", vendorId: 0x303a, productId: 0x4001, rate: 16000, capacity: 4194304, configurable: true },
+  { board: "Stick S3", vendorId: 0x303a, productId: 0x8456, rate: 16000, capacity: 4194304, configurable: true },
   { board: "RP2040", vendorId: 0xcafe, productId: 0x4030, rate: 48000, capacity: 212992, configurable: true },
 ])("$board USB preloads PCM and reconnects at $rate Hz while another device stays connected", async ({
   vendorId, productId, rate, capacity, configurable,

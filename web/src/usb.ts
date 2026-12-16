@@ -5,8 +5,9 @@ import { LocalizedError } from "./ui-error";
 
 const audioInterface = { classCode: 0xff, subclassCode: 0x42, protocolCode: 1 };
 const esp32 = { vendorId: 0x303a, productId: 0x4001 };
+const sticks3 = { vendorId: esp32.vendorId, productId: 0x8456 };
 const rp2040 = { vendorId: 0xcafe, productId: 0x4030 };
-const filters = [esp32, rp2040].map(ids => ({ ...ids, ...audioInterface }));
+const filters = [esp32, sticks3, rp2040].map(ids => ({ ...ids, ...audioInterface }));
 const frameBytes = 4096;
 const frameHeader = 12;
 export const usbPayloadBytes = frameBytes - frameHeader;

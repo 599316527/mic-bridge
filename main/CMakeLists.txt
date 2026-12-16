@@ -33,7 +33,8 @@ target_include_directories(${tinyusb_lib} PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
 
 if(CONFIG_MICBRIDGE_STICKS3)
     target_sources(${COMPONENT_LIB} PRIVATE "sticks3_display.c" "sticks3_screen.c"
-                   "sticks3_board.c" "sticks3_speaker.c" "sticks3_controls.c" "sticks3_menu.c")
+                   "sticks3_board.c" "sticks3_speaker.c" "sticks3_controls.c" "sticks3_menu.c"
+                   "sticks3_hid.c")
     target_add_binary_data(${COMPONENT_LIB} "fonts/sticks3-font.bin" BINARY)
     target_add_binary_data(${COMPONENT_LIB} "sticks3/bmi270-config.bin" BINARY)
 endif()

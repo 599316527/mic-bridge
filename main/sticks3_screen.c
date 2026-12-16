@@ -1,4 +1,5 @@
 #include "sticks3_screen.h"
+#include "sticks3_hid.h"
 
 #include <inttypes.h>
 #include <math.h>
@@ -7,6 +8,7 @@
 
 enum { FONT_HEIGHT = 16, SPACE_WIDTH = 8, HEADER_HEIGHT = 18, TITLE_HOLD_MS = 3000,
        TITLE_MS_PER_PIXEL = 40, TITLE_GAP = 4 * SPACE_WIDTH, STREAM_TEXT_X = 14,
+       STATUS_ROW_HEIGHT = 28, WAVEFORM_TOP = HEADER_HEIGHT + STATUS_ROW_HEIGHT,
        FOOTER_Y = STICKS3_HEIGHT - HEADER_HEIGHT, FOOTER_GLYPH_BOTTOM_PADDING = 2,
        FOOTER_TEXT_BOTTOM_MARGIN = 1,
        FOOTER_TEXT_Y = STICKS3_HEIGHT - FONT_HEIGHT + FOOTER_GLYPH_BOTTOM_PADDING - FOOTER_TEXT_BOTTOM_MARGIN };
@@ -146,10 +148,109 @@ static void fill_rect(uint16_t *pixels, unsigned x0, unsigned y0, unsigned width
     }
 }
 
+enum { ICON_SIZE = 12, STATUS_ICON_SIZE = 24, HANDSET_SIZE = 48 };
+static void draw_icon(uint16_t *pixels, const uint16_t icon[ICON_SIZE],
+                      unsigned x, unsigned y, unsigned scale, uint16_t color)
+{
+    for (unsigned row = 0; row < ICON_SIZE; row++) {
+        for (unsigned col = 0; col < ICON_SIZE; col++) {
+            if (icon[row] & (1u << (ICON_SIZE - 1 - col))) {
+                fill_rect(pixels, x + scale * col, y + scale * row, scale, scale, color);
+            }
+        }
+    }
+}
+
+static uint16_t icon_shade(uint16_t color, float coverage)
+{
+    if (coverage >= 1.0f) return color;
+    const unsigned red = (unsigned)((color >> 11) * coverage + 0.5f);
+    const unsigned green = (unsigned)(((color >> 5) & 0x3f) * coverage + 0.5f);
+    const unsigned blue = (unsigned)((color & 0x1f) * coverage + 0.5f);
+    return red << 11 | green << 5 | blue;
+}
+
+static float vertical_segment_distance(float x, float y, float half_length)
+{
+    const float end = fmaxf(fabsf(y) - half_length, 0.0f);
+    return sqrtf(x * x + end * end);
+}
+
+static void draw_microphone(uint16_t *pixels, unsigned x, unsigned y, bool muted)
+{
+    const uint16_t color = muted ? MENU_OFF : MENU_ON;
+    for (unsigned row = 0; row < STATUS_ICON_SIZE; row++) {
+        const float py = (float)row - 11.0f;
+        for (unsigned col = 0; col < STATUS_ICON_SIZE; col++) {
+            const float px = (float)col - 12.0f;
+            const float capsule = vertical_segment_distance(px, py + 3.65f, 1.35f) - 4.15f;
+            const float arc_y = py + 3.0f;
+            const float cradle = (arc_y >= 0.0f
+                ? fabsf(sqrtf(px * px + arc_y * arc_y) - 8.0f)
+                : vertical_segment_distance(fabsf(px) - 8.0f, arc_y, 0.0f)) - 0.85f;
+            const float stem = vertical_segment_distance(px, py - 6.5f, 1.5f) - 0.9f;
+            const float foot = vertical_segment_distance(py - 8.25f, px, 1.9f) - 0.85f;
+            float distance = fminf(fminf(capsule, cradle), fminf(stem, foot));
+            if (muted) {
+                const float across = (px - py) * 0.70710678f;
+                const float along = (px + py) * 0.70710678f;
+                const float slash = vertical_segment_distance(across, along, 10.6f);
+                // A narrow gap keeps the slash legible where it crosses the mic.
+                distance = fminf(fmaxf(distance, 2.25f - slash), slash - 1.1f);
+            }
+            const float coverage = 0.5f - distance;
+            if (coverage > 0.0f) pixels[(y + row) * STICKS3_WIDTH + x + col] = icon_shade(color, coverage);
+        }
+    }
+}
+
+static float handset_distance(float x, float y)
+{
+    // A circular bridge joins two mirrored, rounded earpieces.
+    const float arc_y = y - 24.0f;
+    const float bridge = fmaxf(fabsf(sqrtf(x * x + arc_y * arc_y) - 31.0f) - 3.5f, x - 16.5f);
+    const float dx = x - 15.5f, dy = y - 1.0f;
+    const float pad_x = fabsf(0.940f * dx - 0.342f * dy) - 3.5f;
+    const float pad_y = fabsf(0.342f * dx + 0.940f * dy) - 4.0f;
+    const float outside_x = fmaxf(pad_x, 0.0f), outside_y = fmaxf(pad_y, 0.0f);
+    const float pad = sqrtf(outside_x * outside_x + outside_y * outside_y) +
+        fminf(fmaxf(pad_x, pad_y), 0.0f) - 2.5f;
+    return fminf(bridge, pad);
+}
+
+static void draw_handset(uint16_t *pixels, unsigned x, unsigned y, unsigned size, bool reject, uint16_t color)
+{
+    const float step = (float)HANDSET_SIZE / size;
+    const float pixels_per_unit = (float)size / HANDSET_SIZE;
+    for (unsigned row = 0; row < size; row++) {
+        const float py = (row + 0.5f) * step - HANDSET_SIZE / 2;
+        for (unsigned col = 0; col < size; col++) {
+            const float px = (col + 0.5f) * step - HANDSET_SIZE / 2;
+            // Tip the same handset diagonally for the answer icon.
+            const float local_x = fabsf(reject ? px : -(px + py) * 0.70710678f);
+            const float local_y = reject ? py : (px - py) * 0.70710678f;
+            if (local_x > 24.0f || fabsf(local_y) > 12.0f) continue;
+            const float coverage = 0.5f - handset_distance(local_x, local_y) * pixels_per_unit;
+            if (coverage > 0.0f) pixels[(y + row) * STICKS3_WIDTH + x + col] = icon_shade(color, coverage);
+        }
+    }
+}
+
+static void draw_call_status(uint16_t *pixels, uint8_t leds)
+{
+    enum { GAP = 4,
+           MIC_X = STICKS3_WIDTH - GAP - STATUS_ICON_SIZE, PHONE_X = MIC_X - GAP - STATUS_ICON_SIZE,
+           Y = HEADER_HEIGHT + (STATUS_ROW_HEIGHT - STATUS_ICON_SIZE) / 2 };
+    draw_microphone(pixels, MIC_X, Y, leds & STICKS3_HID_LED_MUTE);
+    if (leds & STICKS3_HID_LED_OFF_HOOK) {
+        draw_handset(pixels, PHONE_X, Y, STATUS_ICON_SIZE, false, MENU_ON);
+    }
+}
+
 static void draw_paused(uint16_t *pixels, const uint8_t *font, bool primary_left)
 {
-    enum { RADIUS = 20, BODY_TOP = 2 * HEADER_HEIGHT, CENTER_X = STICKS3_WIDTH / 2,
-           CENTER_Y = (BODY_TOP + FOOTER_Y - 1) / 2, HINT_WIDTH = 28 };
+    enum { RADIUS = 20, CENTER_X = STICKS3_WIDTH / 2,
+           CENTER_Y = (WAVEFORM_TOP + FOOTER_Y - 1) / 2, HINT_WIDTH = 28, HINT_LINE_HEIGHT = 14 };
     for (int y = -RADIUS; y <= RADIUS; y++) {
         for (int x = -RADIUS; x <= RADIUS; x++) {
             const int distance = x * x + y * y;
@@ -167,7 +268,7 @@ static void draw_paused(uint16_t *pixels, const uint8_t *font, bool primary_left
     for (unsigned i = 0; i < sizeof(hint) / sizeof(*hint); i++) {
         const int width = text_width_or_draw(NULL, font, hint[i], 0, 0, 1, 0);
         text_width_or_draw(pixels, font, hint[i], hint_left + (HINT_WIDTH - width) / 2,
-                           CENTER_Y - 5 * FONT_HEIGHT / 2 + (int)i * FONT_HEIGHT, 1, TEXT);
+                           WAVEFORM_TOP + (int)i * HINT_LINE_HEIGHT, 1, TEXT);
     }
 }
 
@@ -193,6 +294,8 @@ void sticks3_screen_draw(sticks3_screen_t *screen, uint16_t *pixels, const uint8
                        const sticks3_audio_view_t *view, uint32_t now_ms)
 {
     memset(pixels, 0, STICKS3_WIDTH * STICKS3_HEIGHT * sizeof(*pixels));
+    draw_waveform(pixels, view->waveform, WAVEFORM_TOP, FOOTER_Y - 1);
+    draw_call_status(pixels, screen->hid_leds);
     const offline_playback_status_t *track = &view->offline;
     const uint32_t format = view->offline_mode ? track->format & ~OFFLINE_FORMAT_OPUS : view->format;
     const bool compressed = view->offline_mode ? track->format & OFFLINE_FORMAT_OPUS : view->compressed;
@@ -202,7 +305,6 @@ void sticks3_screen_draw(sticks3_screen_t *screen, uint16_t *pixels, const uint8
     char duration[24];
     if (!view->offline_mode) {
         screen->title[0] = '\0';
-        draw_waveform(pixels, view->waveform, HEADER_HEIGHT, FOOTER_Y - 1);
         draw_transport(pixels, view->bluetooth);
         text_width_or_draw(pixels, font, metadata, STREAM_TEXT_X, 1, 1, SECONDARY);
         snprintf(duration, sizeof(duration), "%02" PRIu32 ":%02" PRIu32 " loaded",
@@ -211,9 +313,8 @@ void sticks3_screen_draw(sticks3_screen_t *screen, uint16_t *pixels, const uint8
         return;
     }
 
-    draw_waveform(pixels, view->waveform, 2 * HEADER_HEIGHT, FOOTER_Y - 1);
     draw_title(screen, pixels, font, track, now_ms);
-    text_width_or_draw(pixels, font, metadata, 0, HEADER_HEIGHT + 1, 1, SECONDARY);
+    text_width_or_draw(pixels, font, metadata, 0, HEADER_HEIGHT + (STATUS_ROW_HEIGHT - FONT_HEIGHT) / 2, 1, SECONDARY);
     if (!track->playing) draw_paused(pixels, font, screen->primary_left);
 
     const uint32_t bytes_per_second = AUDIO_FORMAT_RATE(format) * AUDIO_FORMAT_CHANNELS(format) * 2u;
@@ -239,8 +340,7 @@ static uint16_t menu_value_color(const char *value, uint16_t color)
     return color;
 }
 
-enum { MENU_ICON_SIZE = 12 };
-static const uint16_t menu_icons[STICKS3_ROOT_COUNT][MENU_ICON_SIZE] = {
+static const uint16_t menu_icons[STICKS3_ROOT_COUNT][ICON_SIZE] = {
     [STICKS3_ROOT_SPEAKER] = {0x030, 0x070, 0x0f4, 0x7f2, 0x7f1, 0x7f1, 0x7f1, 0x7f2, 0x0f4, 0x070, 0x030},
     [STICKS3_ROOT_VOLUME] = {0x110, 0x112, 0x392, 0x397, 0x117, 0x13a, 0x13a, 0x112, 0x112, 0x112},
     [STICKS3_ROOT_MIC_VOLUME] = {0x0f0, 0x0f0, 0x0f0, 0x0f0, 0x2f4, 0x2f4, 0x204, 0x108, 0x0f0, 0x060, 0x060, 0x0f0},
@@ -252,23 +352,13 @@ static const uint16_t menu_icons[STICKS3_ROOT_COUNT][MENU_ICON_SIZE] = {
     [STICKS3_ROOT_ORIENTATION] = {0x0f0, 0x108, 0x108, 0x108, 0x7fe, 0x402, 0x462, 0x462, 0x422, 0x402, 0x7fe},
     [STICKS3_ROOT_WAVEFORM] = {0x000, 0x040, 0x044, 0x264, 0x264, 0x654, 0xd55, 0x15d, 0x1c8, 0x080},
     [STICKS3_ROOT_STORAGE] = {0x1f8, 0x204, 0x402, 0x402, 0x7fe, 0x402, 0x40a, 0x50a, 0x402, 0x7fe},
+    [STICKS3_ROOT_HID] = {0x060, 0x0f0, 0x060, 0x266, 0x266, 0x264, 0x168, 0x0f0, 0x060, 0x060, 0x0f0, 0x0f0},
     [STICKS3_ROOT_HELP] = {0x0f0, 0x30c, 0x462, 0x492, 0x811, 0x821, 0x841, 0x801, 0x442, 0x402, 0x30c, 0x0f0},
     [STICKS3_ROOT_ABOUT] = {0x0f0, 0x30c, 0x462, 0x402, 0x861, 0x821, 0x821, 0x821, 0x472, 0x402, 0x30c, 0x0f0},
 };
-static const uint16_t save_icon[MENU_ICON_SIZE] = {
+static const uint16_t save_icon[ICON_SIZE] = {
     0x000, 0x7f8, 0x514, 0x512, 0x5f2, 0x402, 0x5fa, 0x50a, 0x50a, 0x50a, 0x7fe,
 };
-
-static void draw_menu_icon(uint16_t *pixels, const uint16_t icon[MENU_ICON_SIZE],
-                           unsigned x, unsigned y, uint16_t color)
-{
-    for (unsigned row = 0; row < MENU_ICON_SIZE; row++) {
-        const uint16_t dots = icon[row];
-        for (unsigned col = 0; col < MENU_ICON_SIZE; col++) {
-            if (dots & (1u << (MENU_ICON_SIZE - 1 - col))) pixels[(y + row) * STICKS3_WIDTH + x + col] = color;
-        }
-    }
-}
 
 static void menu_row(uint16_t *pixels, const uint8_t *font, unsigned y, bool selected,
                      const char *label, const char *value, uint32_t elapsed_ms)
@@ -336,20 +426,43 @@ static void draw_storage(uint16_t *pixels, const uint8_t *font, const offline_st
     text_width_or_draw(pixels, font, value, VALUE_RIGHT - width, 95, 1, TEXT);
 }
 
-static void draw_toast(uint16_t *pixels, const uint8_t *font, const char *toast)
+static void draw_toast(uint16_t *pixels, const uint8_t *font, const char *toast, unsigned bottom)
 {
-    enum { TOAST_HEIGHT = 24, TOAST_Y = FOOTER_Y - TOAST_HEIGHT };
+    enum { TOAST_HEIGHT = 24 };
+    const unsigned y = bottom - TOAST_HEIGHT;
     const int width = text_width_or_draw(NULL, font, toast, 0, 0, 1, 0);
     const int x = (STICKS3_WIDTH - width) / 2;
-    fill_rect(pixels, x - 6, TOAST_Y, width + 12, TOAST_HEIGHT, MENU_HIGHLIGHT);
-    text_width_or_draw(pixels, font, toast, x, TOAST_Y + 4, 1, TEXT);
+    fill_rect(pixels, x - 6, y, width + 12, TOAST_HEIGHT, MENU_HIGHLIGHT);
+    text_width_or_draw(pixels, font, toast, x, y + 4, 1, TEXT);
+}
+
+static void draw_incoming_call(uint16_t *pixels, bool reject_selected, uint32_t now_ms)
+{
+    enum { BUTTON = 68, BUTTON_Y = (STICKS3_HEIGHT - BUTTON) / 2,
+           ICON_INSET = (BUTTON - HANDSET_SIZE) / 2 };
+    memset(pixels, 0, STICKS3_WIDTH * STICKS3_HEIGHT * sizeof(*pixels));
+    if ((now_ms / 500) % 2 == 0) fill_rect(pixels, 0, 0, STICKS3_WIDTH, 2, SELECTION);
+    for (unsigned i = 0; i < 2; i++) {
+        const unsigned x = STICKS3_WIDTH * (2 * i + 1) / 4 - BUTTON / 2;
+        const uint16_t color = i ? MENU_OFF : MENU_ON;
+        if (i == reject_selected) {
+            fill_rect(pixels, x, BUTTON_Y, BUTTON, BUTTON, color);
+            fill_rect(pixels, x + 2, BUTTON_Y + 2, BUTTON - 4, BUTTON - 4, 0);
+        }
+        draw_handset(pixels, x + ICON_INSET, BUTTON_Y + ICON_INSET, HANDSET_SIZE, i == 1, color);
+    }
 }
 
 void sticks3_screen_overlay(uint16_t *pixels, const uint8_t *font, const sticks3_audio_view_t *audio,
                            const sticks3_menu_t *menu, uint32_t now_ms)
 {
+    if (menu->hid_leds & STICKS3_HID_LED_RING) {
+        draw_incoming_call(pixels, menu->reject_call, now_ms);
+        if (menu->toast) draw_toast(pixels, font, menu->toast, STICKS3_HEIGHT - 4);
+        return;
+    }
     if (menu->page == STICKS3_MENU_CLOSED) {
-        if (menu->toast) draw_toast(pixels, font, menu->toast);
+        if (menu->toast) draw_toast(pixels, font, menu->toast, FOOTER_Y);
         return;
     }
     fill_rect(pixels, 0, 0, STICKS3_WIDTH, STICKS3_HEIGHT - 1, PANEL);
@@ -371,6 +484,7 @@ void sticks3_screen_overlay(uint16_t *pixels, const uint8_t *font, const sticks3
             [STICKS3_ROOT_BATTERY] = "电量",
             [STICKS3_ROOT_ORIENTATION] = "方向锁定", [STICKS3_ROOT_STORAGE] = "存储空间",
             [STICKS3_ROOT_WAVEFORM] = "波形滚动速度",
+            [STICKS3_ROOT_HID] = "HID设置",
             [STICKS3_ROOT_HELP] = "帮助", [STICKS3_ROOT_ABOUT] = "关于",
         };
         const char *const volumes[] = {"低", "中", "高"};
@@ -406,10 +520,10 @@ void sticks3_screen_overlay(uint16_t *pixels, const uint8_t *font, const sticks3
             const bool selected = row == menu->selected;
             const uint16_t color = selected ? TEXT : SECONDARY;
             if (selected) fill_rect(pixels, 0, y, STICKS3_WIDTH, ROW_HEIGHT, MENU_HIGHLIGHT);
-            draw_menu_icon(pixels, menu_icons[i], 4, y + 3, color);
+            draw_icon(pixels, menu_icons[i], 4, y + 3, 1, color);
             const unsigned label_width = text_width_or_draw(pixels, font, labels[i], LABEL_X, y + 1, 1, color);
             if (i == STICKS3_ROOT_SHAKE || i == STICKS3_ROOT_SCREEN_TIMEOUT || i == STICKS3_ROOT_SHUTDOWN) {
-                draw_menu_icon(pixels, save_icon, LABEL_X + label_width + 4, y + 3, color);
+                draw_icon(pixels, save_icon, LABEL_X + label_width + 4, y + 3, 1, color);
             }
             if (value) {
                 const int width = text_width_or_draw(NULL, font, value, 0, 0, 1, 0);
@@ -434,31 +548,42 @@ void sticks3_screen_overlay(uint16_t *pixels, const uint8_t *font, const sticks3
     case STICKS3_MENU_STORAGE:
         draw_storage(pixels, font, &menu->storage);
         break;
+    case STICKS3_MENU_HID:
+        text_width_or_draw(pixels, font, "HID设置", 2, 2, 1, TEXT);
+        menu_row(pixels, font, top, menu->selected == STICKS3_HID_MUTE_MODE,
+                 "HID Phone Mute", menu->mute_absolute ? "Abs" : "Rel", elapsed);
+        menu_row(pixels, font, top + line, menu->selected == STICKS3_HID_RING_ALERT,
+                 "来电提醒", menu->ring_audible ? "响铃" : "静音", elapsed);
+        break;
     case STICKS3_MENU_ABOUT: {
         text_width_or_draw(pixels, font, "关于", 2, 2, 1, TEXT);
-        char flash[16], psram[16];
+        char flash[16], psram[16], usb_ids[sizeof("FFFF:FFFF")];
         snprintf(flash, sizeof(flash), "%" PRIu32 " MiB", menu->about.flash_mib);
         snprintf(psram, sizeof(psram), "%" PRIu32 " MiB", menu->about.psram_mib);
-        const char *const labels[] = {"固件版本", "机型", "芯片", "序列号", "Flash", "PSRAM"};
+        snprintf(usb_ids, sizeof(usb_ids), "%04X:%04X", (unsigned)menu->about.vid, (unsigned)menu->about.pid);
+        const char *const labels[] = {"固件版本", "机型", "芯片", "序列号", "Flash", "PSRAM", "VID/PID"};
         const char *const values[] = {menu->about.firmware_version, "M5Stack StickS3", "ESP32-S3",
-                                      menu->about.serial, flash, psram};
+                                      menu->about.serial, flash, psram, usb_ids};
         for (unsigned i = 0; i < sizeof(labels) / sizeof(*labels); i++) {
-            menu_row(pixels, font, top + 18 * i, false, labels[i], values[i], 0);
+            menu_row(pixels, font, 20 + FONT_HEIGHT * i, false, labels[i], values[i], 0);
         }
         break;
     }
     case STICKS3_MENU_HELP: {
         const char *const pages[][4] = {
-            {"帮助 1/2", "主键  播放或暂停", "侧键单按  下一首", "侧键长按  打开菜单"},
+            {"帮助 1/2", "主键  播放或暂停", "侧键双击  下一首", "侧键长按  打开菜单"},
             {"帮助 2/2", "侧键单按  移动选中", "侧键长按  返回", "主键  确认或切换"},
         };
         for (unsigned i = 0; i < 4; i++) {
             text_width_or_draw(pixels, font, pages[menu->selected][i], 2, 2 + line * i, 1, TEXT);
+        }
+        if (menu->selected == 0) {
+            text_width_or_draw(pixels, font, "侧键单击  切换麦克风静音", 2, 2 + line * 4, 1, TEXT);
         }
         text_width_or_draw(pixels, font, "按主键翻页", 2, 106, 1, SECONDARY);
         break;
     }
     case STICKS3_MENU_CLOSED: break;
     }
-    if (menu->toast) draw_toast(pixels, font, menu->toast);
+    if (menu->toast) draw_toast(pixels, font, menu->toast, FOOTER_Y);
 }

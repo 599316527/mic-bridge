@@ -40,7 +40,8 @@ int bridge_usb_next(io_iterator_t iterator, bridge_usb_device *device)
     io_service_t service;
     while ((service = IOIteratorNext(iterator))) {
         const bool esp32 = property_is(service, CFSTR("idVendor"), 0x303a) &&
-            property_is(service, CFSTR("idProduct"), 0x4001);
+            (property_is(service, CFSTR("idProduct"), 0x4001) ||
+             property_is(service, CFSTR("idProduct"), 0x8456));
         const bool rp2040 = property_is(service, CFSTR("idVendor"), 0xcafe) &&
             property_is(service, CFSTR("idProduct"), 0x4030);
         bool matches = (esp32 || rp2040) &&

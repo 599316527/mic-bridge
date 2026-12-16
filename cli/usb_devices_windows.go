@@ -110,6 +110,9 @@ func usbSerial(instance windows.DEVINST) (string, uint16, error) {
 	id, ok := strings.CutPrefix(instanceID, `USB\VID_303A&PID_4001\`)
 	rate := uint16(48000)
 	if !ok {
+		id, ok = strings.CutPrefix(instanceID, `USB\VID_303A&PID_8456\`)
+	}
+	if !ok {
 		id, ok = strings.CutPrefix(instanceID, `USB\VID_CAFE&PID_4030\`)
 		rate = 16000
 	}

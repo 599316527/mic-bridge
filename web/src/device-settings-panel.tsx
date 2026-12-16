@@ -1,7 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { IconChevronDown, IconDice, IconLoader2, IconRotateClockwise, IconX } from "@tabler/icons-react";
 import { sampleRates } from "./api";
-import type { DeviceAllFormats } from "./api";
 import { Checkbox } from "./components/liquid-glass/controls/Checkbox";
 import { GlassButton } from "./components/liquid-glass/glass-button";
 import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from "./components/liquid-glass/glass-button-group";
@@ -19,7 +18,7 @@ import { feedback } from "./feedback";
 import { messages } from "./i18n";
 import { useDarkTheme } from "./lib/theme";
 import { randomPairingCode, validPairingCode } from "./pairing";
-import type { AudioChannels, AudioFormat } from "./pcm";
+import type { AudioChannels } from "./pcm";
 import { player } from "./player";
 import { localizedMessage } from "./ui-error";
 
@@ -38,8 +37,6 @@ export function DeviceSettingsPanel({
   const [composingSuffix, setComposingSuffix] = useState<string>();
   const [rate, setRate] = useState<number | undefined>(device.sampleRate);
   const [channels, setChannels] = useState<AudioChannels | undefined>(device.channels);
-  const [usbFormat, setUsbFormat] = useState<AudioFormat | undefined>(device.allFormats?.usb);
-  const [bleFormat, setBleFormat] = useState<AudioFormat | undefined>(device.allFormats?.ble);
   const [micModeUsb, setMicModeUsb] = useState(device.micMode?.usb ?? true);
   const [micModeBluetooth, setMicModeBluetooth] = useState(device.micMode?.bluetooth ?? false);
   const [saving, setSaving] = useState<"save" | "restart">();
@@ -55,8 +52,6 @@ export function DeviceSettingsPanel({
     setPairingCode(device.pairingCode ?? "");
     setRate(device.sampleRate);
     setChannels(device.channels);
-    setUsbFormat(device.allFormats?.usb);
-    setBleFormat(device.allFormats?.ble);
     setMicModeUsb(device.micMode?.usb ?? true);
     setMicModeBluetooth(device.micMode?.bluetooth ?? false);
     setComposingSuffix(undefined);
@@ -68,7 +63,6 @@ export function DeviceSettingsPanel({
     device.pairingCode,
     device.sampleRate,
     device.channels,
-    device.allFormats,
     device.micMode,
   ]);
 
@@ -100,20 +94,15 @@ export function DeviceSettingsPanel({
   const micModeError = supportsMicMode && !micModeUsb && !micModeBluetooth ? micModeLabels.required : "";
   const nameChanged = device.suffix !== undefined && suffix !== device.suffix;
 
-  const hasAllFormats = device.allFormats !== undefined;
-  const usbFormatChanged = hasAllFormats && !!usbFormat && !!device.allFormats?.usb &&
-    (usbFormat.sampleRate !== device.allFormats.usb.sampleRate || usbFormat.channels !== device.allFormats.usb.channels);
-  const bleFormatChanged = hasAllFormats && !!bleFormat && !!device.allFormats?.ble &&
-    (bleFormat.sampleRate !== device.allFormats.ble.sampleRate || bleFormat.channels !== device.allFormats.ble.channels);
-  const legacyRateChanged = !hasAllFormats && rate !== undefined && rate !== device.sampleRate;
-  const legacyChannelsChanged = !hasAllFormats && channels !== undefined && channels !== device.channels;
-  const formatChanged = usbFormatChanged || bleFormatChanged || legacyRateChanged || legacyChannelsChanged;
-  const formatHint = unavailable || (rateBusy ? sampleRate.busy : !hasAllFormats && !device.supportsSampleRate ? sampleRate.unavailable : "");
+  const rateChanged = rate !== undefined && rate !== device.sampleRate;
+  const channelsChanged = channels !== undefined && channels !== device.channels;
+  const formatChanged = rateChanged || channelsChanged;
 
   const hasChanges = nameChanged || formatChanged || pairingChanged || micModeChanged;
   const canSave = !saving && composingSuffix === undefined && hasChanges &&
     (!nameChanged || (!nameHint && !nameError && validDeviceSuffix(suffix))) &&
-    (!formatChanged || !formatHint) &&
+    (!rateChanged || !rateHint) &&
+    (!channelsChanged || !channelsHint) &&
     (!pairingChanged || (!pairingHint && !pairingError)) &&
     (!micModeChanged || (!micModeHint && !micModeError));
 
@@ -125,8 +114,6 @@ export function DeviceSettingsPanel({
     setPairingCode(device.pairingCode ?? "");
     setRate(device.sampleRate);
     setChannels(device.channels);
-    setUsbFormat(device.allFormats?.usb);
-    setBleFormat(device.allFormats?.ble);
     setMicModeUsb(device.micMode?.usb ?? true);
     setMicModeBluetooth(device.micMode?.bluetooth ?? false);
     setComposingSuffix(undefined);
@@ -166,26 +153,13 @@ export function DeviceSettingsPanel({
         setSaved(true);
         confirmation ||= micModeLabels.saved;
       }
-      if (formatChanged) {
-        fallback = sampleRate.failed;
-        if (hasAllFormats) {
-          const nextAll: DeviceAllFormats = {
-            ...(usbFormat ? { usb: usbFormat } : {}),
-            ...(bleFormat ? { ble: bleFormat } : {}),
-          };
-          await player.setDeviceAllFormats(device.id, nextAll);
-          const current = player.snapshot().devices.find(({ id }) => id === device.id);
-          if (current?.state !== "online") {
-            feedback.toast("error", current?.error || fallback);
-            return;
-          }
-        } else if (rate !== undefined && channels !== undefined) {
-          await player.setDeviceFormat(device.id, { sampleRate: rate, channels });
-          const current = player.snapshot().devices.find(({ id }) => id === device.id);
-          if (current?.state !== "online" || current.sampleRate !== rate || current.channels !== channels) {
-            feedback.toast("error", current?.error || fallback);
-            return;
-          }
+      if (formatChanged && rate !== undefined && channels !== undefined) {
+        fallback = rateChanged ? sampleRate.failed : channelLabels.failed;
+        await player.setDeviceFormat(device.id, { sampleRate: rate, channels });
+        const current = player.snapshot().devices.find(({ id }) => id === device.id);
+        if (current?.state !== "online" || current.sampleRate !== rate || current.channels !== channels) {
+          feedback.toast("error", current?.error || fallback);
+          return;
         }
         setSaved(true);
         confirmation ||= edit.saved;
@@ -321,114 +295,42 @@ export function DeviceSettingsPanel({
           )}
         </div>
 
-        {/* Unified Audio Formats — open hairline layout, no nested rounded boxes */}
-        {hasAllFormats ? (
-          <div className="grid gap-8 border-t border-border/60 pt-6 md:grid-cols-2">
-            {usbFormat && (
-              <div className="flex flex-col gap-3">
-                <span className="text-sm font-bold tracking-tight">{messages.deviceView.usbFormat}</span>
-                <div className="grid gap-3.5 sm:grid-cols-2">
-                  <GlassSelect
-                    label={messages.deviceDownload.sampleRate}
-                    className="!w-full"
-                    disabled={!!saving || !!formatHint}
-                    value={String(usbFormat.sampleRate)}
-                    onValueChange={value => {
-                      if (!value) return;
-                      setUsbFormat({ ...usbFormat, sampleRate: Number(value) });
-                      setSaved(false);
-                    }}
-                    options={rateOptions}
-                  />
-                  <GlassSelect
-                    label={messages.deviceDownload.channels}
-                    className="!w-full"
-                    disabled={!!saving || !!formatHint}
-                    value={String(usbFormat.channels)}
-                    onValueChange={value => {
-                      if (!value) return;
-                      setUsbFormat({ ...usbFormat, channels: value === "2" ? 2 : 1 });
-                      setSaved(false);
-                    }}
-                    options={channelOptions}
-                  />
-                </div>
-              </div>
-            )}
-
-            {bleFormat && (
-              <div className="flex flex-col gap-3">
-                <span className="text-sm font-bold tracking-tight">{messages.deviceView.bleFormat}</span>
-                <div className="grid gap-3.5 sm:grid-cols-2">
-                  <GlassSelect
-                    label={messages.deviceDownload.sampleRate}
-                    className="!w-full"
-                    disabled={!!saving || !!formatHint}
-                    value={String(bleFormat.sampleRate)}
-                    onValueChange={value => {
-                      if (!value) return;
-                      setBleFormat({ ...bleFormat, sampleRate: Number(value) });
-                      setSaved(false);
-                    }}
-                    options={rateOptions}
-                  />
-                  <GlassSelect
-                    label={messages.deviceDownload.channels}
-                    className="!w-full"
-                    disabled={!!saving || !!formatHint}
-                    value={String(bleFormat.channels)}
-                    onValueChange={value => {
-                      if (!value) return;
-                      setBleFormat({ ...bleFormat, channels: value === "2" ? 2 : 1 });
-                      setSaved(false);
-                    }}
-                    options={channelOptions}
-                  />
-                </div>
-              </div>
-            )}
+        {/* Unified Microphone Format (shared across USB and Bluetooth streaming) */}
+        <div className="grid gap-6 border-t border-border/60 pt-6 md:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <GlassSelect
+              label={sampleRate.label}
+              className="!w-full"
+              disabled={!!saving || !!rateHint}
+              value={rate !== undefined ? String(rate) : null}
+              placeholder="—"
+              onValueChange={value => {
+                if (!value) return;
+                setRate(Number(value));
+                setSaved(false);
+              }}
+              options={rateOptions}
+            />
+            {rateHint && !unavailable && !saving && <p className="text-xs text-muted-foreground">{rateHint}</p>}
           </div>
-        ) : (
-          <div className="grid gap-6 border-t border-border/60 pt-6 md:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <GlassSelect
-                label={sampleRate.label}
-                className="!w-full"
-                disabled={!!saving || !!rateHint}
-                value={rate !== undefined ? String(rate) : null}
-                placeholder="—"
-                onValueChange={value => {
-                  if (!value) return;
-                  setRate(Number(value));
-                  setSaved(false);
-                }}
-                options={rateOptions}
-              />
-              {rateHint && !unavailable && !saving && <p className="text-xs text-muted-foreground">{rateHint}</p>}
-            </div>
 
-            <div className="flex flex-col gap-1.5">
-              <GlassSelect
-                label={channelLabels.label}
-                className="!w-full"
-                disabled={!!saving || !!channelsHint}
-                value={channels !== undefined ? String(channels) : null}
-                placeholder="—"
-                onValueChange={value => {
-                  if (!value) return;
-                  setChannels(value === "2" ? 2 : 1);
-                  setSaved(false);
-                }}
-                options={channelOptions}
-              />
-              {channelsHint && !unavailable && !saving && <p className="text-xs text-muted-foreground">{channelsHint}</p>}
-            </div>
+          <div className="flex flex-col gap-1.5">
+            <GlassSelect
+              label={channelLabels.label}
+              className="!w-full"
+              disabled={!!saving || !!channelsHint}
+              value={channels !== undefined ? String(channels) : null}
+              placeholder="—"
+              onValueChange={value => {
+                if (!value) return;
+                setChannels(value === "2" ? 2 : 1);
+                setSaved(false);
+              }}
+              options={channelOptions}
+            />
+            {channelsHint && !unavailable && !saving && <p className="text-xs text-muted-foreground">{channelsHint}</p>}
           </div>
-        )}
-
-        {formatHint && !unavailable && !saving && hasAllFormats && (
-          <p className="text-xs text-muted-foreground">{formatHint}</p>
-        )}
+        </div>
 
         {/* ESP32-S31 Microphone Mode */}
         {supportsMicMode && (

@@ -46,7 +46,6 @@ static const ble_uuid128_t store_segments_uuid = AUDIO_UUID(13);
 static const ble_uuid128_t pairing_uuid = AUDIO_UUID(15);
 static const ble_uuid128_t pairing_config_uuid = AUDIO_UUID(16);
 static const ble_uuid128_t live_status_uuid = AUDIO_UUID(18);
-static const ble_uuid128_t all_formats_uuid = AUDIO_UUID(19);
 #if CONFIG_MICBRIDGE_STICKS3
 static const ble_uuid128_t next_track_uuid = AUDIO_UUID(14);
 #endif
@@ -294,24 +293,6 @@ static int access_live_status(uint16_t connection, uint16_t handle,
     return os_mbuf_append(ctxt->om, value, sizeof(value)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
-static int access_all_formats(uint16_t connection, uint16_t handle,
-                              struct ble_gatt_access_ctxt *ctxt, void *arg)
-{
-    if (!device_pairing_authorized(connection)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
-    (void)handle;
-    (void)arg;
-    uint8_t value[AUDIO_FORMATS_SIZE];
-    if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
-        audio_protocol_formats(value);
-        return os_mbuf_append(ctxt->om, value, sizeof(value)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
-    }
-    uint16_t length;
-    if (ble_hs_mbuf_to_flat(ctxt->om, value, sizeof(value), &length) != 0 || length != sizeof(value)) {
-        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
-    }
-    return audio_protocol_set_formats(value) ? 0 : BLE_ATT_ERR_UNLIKELY;
-}
-
 static const struct ble_gatt_svc_def services[] = {{
     .type = BLE_GATT_SVC_TYPE_PRIMARY,
     .uuid = &service_uuid.u,
@@ -360,9 +341,6 @@ static const struct ble_gatt_svc_def services[] = {{
     }, {
         .uuid = &live_status_uuid.u, .access_cb = access_live_status,
         .flags = BLE_GATT_CHR_F_READ,
-    }, {
-        .uuid = &all_formats_uuid.u, .access_cb = access_all_formats,
-        .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE,
 #if CONFIG_MICBRIDGE_STICKS3
     }, {
         .uuid = &next_track_uuid.u, .access_cb = access_stream_request,

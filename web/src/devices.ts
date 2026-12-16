@@ -1,5 +1,5 @@
 import { chooseDevice, connect, DeviceSelectionCancelled, IncompatibleFirmware } from "./api";
-import type { AudioConnection, ConnectionKind, ConnectionTarget, DeviceAllFormats, DeviceLiveStatus, MicMode } from "./api";
+import type { AudioConnection, ConnectionKind, ConnectionTarget, DeviceLiveStatus, MicMode } from "./api";
 import { deviceNamePrefix } from "./device-name";
 import { feedback } from "./feedback";
 import { messages } from "./i18n";
@@ -26,7 +26,6 @@ export type Device = {
   readonly pairingCode?: string | undefined;
   readonly pairingRequest?: number;
   readonly micMode?: MicMode | undefined;
-  readonly allFormats?: DeviceAllFormats | undefined;
   readonly liveStatus?: DeviceLiveStatus | undefined;
   readonly usbCapturing?: boolean | undefined;
 };
@@ -131,7 +130,6 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
         supportsStorage: !!link.offline,
         pairingCode: link.pairingCode, pairingRequest: 0,
         micMode: link.micMode,
-        allFormats: link.allFormats,
       };
       publish();
     } catch (error) {
@@ -299,52 +297,6 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
     await open(entry, true, false, link.supportsChannels ? format : { sampleRate: format.sampleRate });
   }
 
-  async function setAllFormats(id: string, formats: DeviceAllFormats): Promise<void> {
-    const entry = entries.get(id);
-    const link = entry?.connection;
-    if (!entry || !link) throw new LocalizedError(messages.deviceSampleRate.unavailable);
-    if (!link.setAllFormats) {
-      const targetFormat = entry.target.kind === "usb" ? formats.usb : formats.ble;
-      if (targetFormat) await setFormat(id, targetFormat);
-      return;
-    }
-    const nextUsb = formats.usb;
-    const usbChanged = entry.target.kind === "usb" && nextUsb !== undefined &&
-      (nextUsb.sampleRate !== link.sampleRate || nextUsb.channels !== link.channels);
-    entry.connection = undefined;
-    entry.device = { ...entry.device, state: "connecting", error: "" };
-    publish();
-    let saved: DeviceAllFormats;
-    try {
-      saved = await link.setAllFormats(formats);
-    } catch (error) {
-      entry.connection = link;
-      entry.device = { ...entry.device, state: "online" };
-      try {
-        await link.readAudio();
-        publish();
-      } catch {
-        disconnect(entry, link);
-      }
-      throw error;
-    }
-    if (!usbChanged) {
-      entry.connection = link;
-      entry.device = {
-        ...entry.device,
-        state: "online",
-        allFormats: saved,
-        sampleRate: link.sampleRate,
-        channels: link.channels,
-      };
-      publish();
-      return;
-    }
-    await link.close().catch(error => console.warn(error));
-    entry.device = { ...entry.device, state: "offline", allFormats: saved };
-    await open(entry, true, false, link.supportsChannels ? nextUsb : { sampleRate: nextUsb.sampleRate });
-  }
-
   async function refreshLiveStatus(id: string): Promise<void> {
     const entry = entries.get(id);
     const link = entry?.connection;
@@ -413,7 +365,7 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
   }
 
   return {
-    add, remove, rename, restart, setFormat, setAllFormats, refreshLiveStatus, setPairingCode, setMicMode,
+    add, remove, rename, restart, setFormat, refreshLiveStatus, setPairingCode, setMicMode,
     connection: (id: string) => entries.get(id)?.connection,
     reconnect(id: string, pairingCode?: string) {
       const entry = entries.get(id);

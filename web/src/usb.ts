@@ -159,18 +159,6 @@ async function openUsbDevice(usb: USB, device: USBDevice, onDisconnect: () => vo
         if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.errors.usbTransferFailed);
         return result.data;
       },
-      async readAllFormats(): Promise<DataView | undefined> {
-        const result = await device.controlTransferIn(request(0x50), 8);
-        if (result.status === "stall") return undefined;
-        if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.errors.usbTransferFailed);
-        return result.data;
-      },
-      async writeAllFormats(value: Uint8Array<ArrayBuffer>): Promise<void> {
-        const result = await device.controlTransferOut(request(0x50), value);
-        if (result.status !== "ok" || result.bytesWritten !== value.byteLength) {
-          throw new UsbConnectionError(messages.deviceSampleRate.failed);
-        }
-      },
       async writeName(value: Uint8Array<ArrayBuffer>): Promise<void> {
         const result = await device.controlTransferOut(request(0x45), value);
         if (result.status !== "ok" || result.bytesWritten !== value.byteLength) {

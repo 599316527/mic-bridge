@@ -81,10 +81,6 @@ export type DeviceLiveStatus = {
   readonly offlinePlaying: boolean;
   readonly selectedSource: DeviceLiveSource;
 };
-export type DeviceAllFormats = {
-  readonly ble?: AudioFormat | undefined;
-  readonly usb?: AudioFormat | undefined;
-};
 type AudioLink = {
   readonly firmwareVersion: string | undefined;
   readonly audioAck?: BluetoothRemoteGATTCharacteristic | undefined;
@@ -106,8 +102,6 @@ type AudioLink = {
   readonly readMicMode?: (() => Promise<DataView | undefined>) | undefined;
   readonly writeMicMode?: ((value: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
   readonly readLiveStatus?: (() => Promise<DataView | undefined>) | undefined;
-  readonly readAllFormats?: (() => Promise<DataView | undefined>) | undefined;
-  readonly writeAllFormats?: ((value: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
   readonly pair?: ((code: string) => Promise<void>) | undefined;
   readonly supportsRestart: () => Promise<boolean>;
   readonly restart: () => Promise<void>;
@@ -153,60 +147,6 @@ export function decodeLiveStatus(view: DataView | undefined): DeviceLiveStatus |
   };
 }
 
-function isValidRate(rate: number): rate is typeof sampleRates[number] {
-  return (sampleRates as readonly number[]).includes(rate);
-}
-
-function isValidChannels(channels: number): channels is AudioChannels {
-  return channels === 1 || channels === 2;
-}
-
-export function decodeAllFormats(view: DataView | undefined): DeviceAllFormats | undefined {
-  if (!view) return undefined;
-  if (view.byteLength !== 8) throw new ProtocolError(messages.errors.protocolVersion);
-  const bleRate = view.getUint16(0, true);
-  const bleChannels = view.getUint8(2);
-  const flags = view.getUint8(3);
-  const usbRate = view.getUint16(4, true);
-  const usbChannels = view.getUint8(6);
-  const ble = (flags & 0x01) !== 0
-    ? (() => {
-        if (!isValidRate(bleRate) || !isValidChannels(bleChannels)) {
-          throw new ProtocolError(messages.errors.protocolVersion);
-        }
-        return { sampleRate: bleRate, channels: bleChannels };
-      })()
-    : undefined;
-  const usb = (flags & 0x02) !== 0
-    ? (() => {
-        if (!isValidRate(usbRate) || !isValidChannels(usbChannels)) {
-          throw new ProtocolError(messages.errors.protocolVersion);
-        }
-        return { sampleRate: usbRate, channels: usbChannels };
-      })()
-    : undefined;
-  if (!ble && !usb) throw new ProtocolError(messages.errors.protocolVersion);
-  return { ble, usb };
-}
-
-export function encodeAllFormats(formats: DeviceAllFormats): Uint8Array<ArrayBuffer> {
-  const buffer = new Uint8Array(8);
-  const view = new DataView(buffer.buffer);
-  let flags = 0;
-  if (formats.ble) {
-    flags |= 0x01;
-    view.setUint16(0, formats.ble.sampleRate, true);
-    view.setUint8(2, formats.ble.channels);
-  }
-  if (formats.usb) {
-    flags |= 0x02;
-    view.setUint16(4, formats.usb.sampleRate, true);
-    view.setUint8(6, formats.usb.channels);
-  }
-  view.setUint8(3, flags);
-  return buffer;
-}
-
 export type ConnectionTarget =
   | { readonly kind: "bluetooth"; readonly id: string; readonly name: string; readonly device: BluetoothDevice }
   | { readonly kind: "usb"; readonly id: string; readonly name: string; readonly device: USBDevice };
@@ -223,8 +163,6 @@ export type AudioConnection = AudioFormat & {
   readonly setPairingCode?: ((code: string) => Promise<string>) | undefined;
   readonly micMode?: MicMode | undefined;
   readonly setMicMode?: ((mode: MicMode) => Promise<MicMode>) | undefined;
-  readonly allFormats?: DeviceAllFormats | undefined;
-  readonly setAllFormats?: ((formats: DeviceAllFormats) => Promise<DeviceAllFormats>) | undefined;
   readonly readLiveStatus?: (() => Promise<DeviceLiveStatus | undefined>) | undefined;
   readonly restart: (() => Promise<void>) | undefined;
   readonly offline?: OfflineDevice | undefined;
@@ -314,7 +252,6 @@ async function connectBluetooth(device: BluetoothDevice, onDisconnect: () => voi
     const pairingConfig = await optionalCharacteristic("10");
     const micMode = await optionalCharacteristic("11");
     const liveStatus = await optionalCharacteristic("12");
-    const allFormats = await optionalCharacteristic("13");
     const command = await remote.getCharacteristic(uuid("2"));
     const data = await remote.getCharacteristic(uuid("3"));
     const status = await remote.getCharacteristic(uuid("4"));
@@ -399,16 +336,6 @@ async function connectBluetooth(device: BluetoothDevice, onDisconnect: () => voi
         }
       },
       async readLiveStatus() { return liveStatus?.readValue(); },
-      async readAllFormats() { return allFormats?.readValue(); },
-      async writeAllFormats(value) {
-        if (!allFormats) throw new ProtocolError(messages.deviceSampleRate.unavailable);
-        try {
-          await allFormats.writeValueWithResponse(value);
-        } catch (error) {
-          if (!gatt.connected) throw error;
-          throw new ProtocolError(messages.deviceSampleRate.failed, { cause: error });
-        }
-      },
       async writeName(value) {
         if (!name) throw new ProtocolError(messages.deviceRename.unavailable);
         try {
@@ -571,19 +498,6 @@ export async function connect(target: ConnectionTarget, onDisconnect: (reason?: 
       savedMicMode = saved;
       return saved;
     }) : undefined;
-    let savedAllFormats = decodeAllFormats(await operation(async () => link.readAllFormats ? link.readAllFormats() : undefined));
-    const setAllFormats = savedAllFormats !== undefined && link.writeAllFormats ? (formats: DeviceAllFormats) => operation(async () => {
-      await link.writeAllFormats!(encodeAllFormats(formats));
-      const saved = decodeAllFormats(await link.readAllFormats!());
-      if (!saved) throw new ProtocolError(messages.deviceSampleRate.failed);
-      savedAllFormats = saved;
-      const currentTransport = target.kind === "usb" ? saved.usb : saved.ble;
-      if (target.kind === "bluetooth" && currentTransport) {
-        configuredRate = currentTransport.sampleRate;
-        channels = currentTransport.channels;
-      }
-      return saved;
-    }) : undefined;
     const readLiveStatus = link.readLiveStatus
       ? () => operation(async () => decodeLiveStatus(await link.readLiveStatus!()))
       : undefined;
@@ -682,8 +596,6 @@ export async function connect(target: ConnectionTarget, onDisconnect: (reason?: 
       setPairingCode,
       get micMode() { return savedMicMode; },
       setMicMode,
-      get allFormats() { return savedAllFormats; },
-      setAllFormats,
       readLiveStatus,
       firmwareVersion: link.firmwareVersion, close, readAudio, waitForAudioAck, deviceName, rename, restart, offline,
       async control(action, argument) {

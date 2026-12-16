@@ -87,8 +87,7 @@ static void apply_profile(void *arg)
         return;
     }
     const audio_source_t previous_source = previous & 3u;
-    if (previous >> 2 == format && previous_source != AUDIO_SOURCE_SPEAKER && source != AUDIO_SOURCE_SPEAKER &&
-        (previous_source == AUDIO_SOURCE_OFFLINE || source == AUDIO_SOURCE_OFFLINE)) {
+    if (previous >> 2 == format && previous_source != AUDIO_SOURCE_SPEAKER && source != AUDIO_SOURCE_SPEAKER) {
         atomic_store(&microphone_profile, next);
         return;
     }

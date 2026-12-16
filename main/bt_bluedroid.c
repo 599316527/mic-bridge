@@ -390,7 +390,6 @@ enum {
     IDX_CHAR_STORE_SEGMENTS, IDX_VAL_STORE_SEGMENTS,
     IDX_CHAR_MIC_MODE,       IDX_VAL_MIC_MODE,
     IDX_CHAR_LIVE_STATUS,    IDX_VAL_LIVE_STATUS,
-    IDX_CHAR_ALL_FORMATS,    IDX_VAL_ALL_FORMATS,
     IDX_COUNT,
 };
 
@@ -421,7 +420,6 @@ static const uint8_t uuid_pairing[16]        = AUDIO_UUID_BYTES(0x0f);
 static const uint8_t uuid_pairing_cfg[16]    = AUDIO_UUID_BYTES(0x10);
 static const uint8_t uuid_mic_mode[16]       = AUDIO_UUID_BYTES(0x11);
 static const uint8_t uuid_live_status[16]    = AUDIO_UUID_BYTES(0x12);
-static const uint8_t uuid_all_formats[16]    = AUDIO_UUID_BYTES(0x13);
 
 #define DECL_CHAR(prop_ptr) \
     {{ESP_GATT_AUTO_RSP}, {ESP_UUID_LEN_16, (uint8_t *)&char_decl_uuid, ESP_GATT_PERM_READ, 1, 1, (uint8_t *)(prop_ptr)}}
@@ -465,8 +463,6 @@ static const esp_gatts_attr_db_t gatt_db[IDX_COUNT] = {
     [IDX_VAL_MIC_MODE]        = VAL_CHAR(uuid_mic_mode, ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, 1),
     [IDX_CHAR_LIVE_STATUS]    = DECL_CHAR(&prop_read),
     [IDX_VAL_LIVE_STATUS]     = VAL_CHAR(uuid_live_status, ESP_GATT_PERM_READ, AUDIO_LIVE_STATUS_SIZE),
-    [IDX_CHAR_ALL_FORMATS]    = DECL_CHAR(&prop_rw),
-    [IDX_VAL_ALL_FORMATS]     = VAL_CHAR(uuid_all_formats, ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, AUDIO_FORMATS_SIZE),
 };
 
 #define LINK_TUNING_STEP_US (250u * 1000u)
@@ -660,10 +656,6 @@ static void handle_gatts_read(esp_gatt_if_t gatts_if, const esp_ble_gatts_cb_par
             audio_protocol_live_status(rsp.attr_value.value);
             rsp.attr_value.len = AUDIO_LIVE_STATUS_SIZE;
             break;
-        case IDX_VAL_ALL_FORMATS:
-            audio_protocol_formats(rsp.attr_value.value);
-            rsp.attr_value.len = AUDIO_FORMATS_SIZE;
-            break;
         default:
             status = ESP_GATT_READ_NOT_PERMIT;
             break;
@@ -771,10 +763,6 @@ static void handle_gatts_write(esp_gatt_if_t gatts_if, const esp_ble_gatts_cb_pa
         case IDX_VAL_MIC_MODE:
             if (len != 1) status = ESP_GATT_INVALID_ATTR_LEN;
             else if (!device_mic_mode_store(value[0])) status = ESP_GATT_ERROR;
-            break;
-        case IDX_VAL_ALL_FORMATS:
-            if (len != AUDIO_FORMATS_SIZE) status = ESP_GATT_INVALID_ATTR_LEN;
-            else if (!audio_protocol_set_formats(value)) status = ESP_GATT_ERROR;
             break;
         default:
             status = ESP_GATT_WRITE_NOT_PERMIT;

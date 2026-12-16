@@ -26,9 +26,10 @@ static stream_core_t stream;
 static audio_source_t owner;
 static audio_source_t selected_source;
 static audio_source_t previous_stream_source;
-static atomic_uint formats[] = { AUDIO_DEFAULT_FORMAT, AUDIO_FORMAT(AUDIO_USB_SAMPLE_RATE, 2),
+static atomic_uint formats[] = { AUDIO_DEFAULT_FORMAT, AUDIO_DEFAULT_FORMAT,
                                  AUDIO_FORMAT(AUDIO_USB_SAMPLE_RATE, 1), AUDIO_DEFAULT_FORMAT };
-static const char *const rate_keys[] = { "ble_rate", "usb_rate" };
+static const char *const format_key = "mic_format";
+static const char *const legacy_rate_keys[] = { "usb_rate", "ble_rate" };
 static nvs_handle_t rate_storage;
 static bool connected[AUDIO_SOURCE_SPEAKER];
 static int64_t last_usb_activity;
@@ -211,13 +212,19 @@ esp_err_t audio_stream_init(void)
     stream_core_init(&stream, data, capacity);
     const esp_err_t error = nvs_open("micbridge", NVS_READWRITE, &rate_storage);
     if (error != ESP_OK) return error;
-    for (audio_source_t source = AUDIO_SOURCE_BLE; source <= AUDIO_SOURCE_USB; source++) {
-        uint32_t format;
-        if (nvs_get_u32(rate_storage, rate_keys[source], &format) != ESP_OK) continue;
+    uint32_t format = 0;
+    bool loaded = nvs_get_u32(rate_storage, format_key, &format) == ESP_OK;
+    for (size_t i = 0; !loaded && i < sizeof(legacy_rate_keys) / sizeof(legacy_rate_keys[0]); i++) {
+        loaded = nvs_get_u32(rate_storage, legacy_rate_keys[i], &format) == ESP_OK;
+    }
+    if (loaded) {
         if (stream_core_valid_sample_rate(format)) {
-            format = AUDIO_FORMAT(format, AUDIO_FORMAT_CHANNELS(audio_stream_format(source)));
+            format = AUDIO_FORMAT(format, AUDIO_FORMAT_CHANNELS(AUDIO_DEFAULT_FORMAT));
         }
-        if (stream_core_valid_format(format)) atomic_store(&formats[source], format);
+        if (stream_core_valid_format(format)) {
+            atomic_store(&formats[AUDIO_SOURCE_BLE], format);
+            atomic_store(&formats[AUDIO_SOURCE_USB], format);
+        }
     }
 #if CONFIG_IDF_TARGET_ESP32S31
     if (device_bt_mic_enabled()) selected_source = AUDIO_SOURCE_USB;
@@ -263,47 +270,6 @@ void audio_stream_live_info(audio_live_info_t *info)
         .selected_source = selected_source,
     };
     xSemaphoreGive(mutex);
-}
-
-stream_result_t audio_stream_set_all_formats(uint32_t ble_format, uint32_t usb_format)
-{
-    xSemaphoreTake(mutex, portMAX_DELAY);
-    if (selected_source == AUDIO_SOURCE_SPEAKER || audio_protocol_store_busy() ||
-        stream_core_playback_requested(&stream)) {
-        xSemaphoreGive(mutex);
-        return STREAM_CONFLICT;
-    }
-    if ((ble_format && !stream_core_valid_format(ble_format)) ||
-        (usb_format && !stream_core_valid_format(usb_format))) {
-        xSemaphoreGive(mutex);
-        return STREAM_INVALID;
-    }
-    const uint32_t prev_ble = audio_stream_format(AUDIO_SOURCE_BLE);
-    const uint32_t prev_usb = audio_stream_format(AUDIO_SOURCE_USB);
-    const bool ble_changed = ble_format != 0 && ble_format != prev_ble;
-    const bool usb_changed = usb_format != 0 && usb_format != prev_usb;
-    if (ble_changed && (nvs_set_u32(rate_storage, rate_keys[AUDIO_SOURCE_BLE], ble_format) != ESP_OK ||
-                        nvs_commit(rate_storage) != ESP_OK)) {
-        xSemaphoreGive(mutex);
-        return STREAM_INVALID;
-    }
-    if (usb_changed && (nvs_set_u32(rate_storage, rate_keys[AUDIO_SOURCE_USB], usb_format) != ESP_OK ||
-                        nvs_commit(rate_storage) != ESP_OK)) {
-        xSemaphoreGive(mutex);
-        return STREAM_INVALID;
-    }
-    if (ble_changed) atomic_store(&formats[AUDIO_SOURCE_BLE], ble_format);
-    if (usb_changed) atomic_store(&formats[AUDIO_SOURCE_USB], usb_format);
-    const bool profile_changed =
-        (selected_source == AUDIO_SOURCE_BLE && ble_changed) ||
-        (selected_source == AUDIO_SOURCE_USB && usb_changed);
-    if (profile_changed) {
-        stream_core_stop(&stream);
-        stream_core_set_format(&stream, audio_stream_format(selected_source));
-    }
-    xSemaphoreGive(mutex);
-    if (profile_changed) usb_microphone_schedule_profile();
-    return STREAM_OK;
 }
 
 static bool set_connected(audio_source_t source, bool online)
@@ -430,11 +396,12 @@ stream_result_t audio_stream_command(audio_source_t source, uint8_t opcode, uint
         } else if (selected_source == source && !stream_core_playback_requested(&stream)) {
             if (format == current_format) {
                 result = STREAM_OK;
-            } else if (nvs_set_u32(rate_storage, rate_keys[source], format) == ESP_OK &&
+            } else if (nvs_set_u32(rate_storage, format_key, format) == ESP_OK &&
                        nvs_commit(rate_storage) == ESP_OK) {
                 stream_core_stop(&stream);
                 stream_core_set_format(&stream, format);
-                atomic_store(&formats[source], format);
+                atomic_store(&formats[AUDIO_SOURCE_BLE], format);
+                atomic_store(&formats[AUDIO_SOURCE_USB], format);
                 format_changed = true;
                 result = STREAM_OK;
             } else {

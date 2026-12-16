@@ -37,7 +37,6 @@ typedef struct {
 } audio_live_info_t;
 
 stream_result_t audio_stream_command(audio_source_t source, uint8_t opcode, uint32_t argument);
-stream_result_t audio_stream_set_all_formats(uint32_t ble_format, uint32_t usb_format);
 stream_result_t audio_stream_select_source(audio_source_t source);
 audio_source_t audio_stream_selected_source(void);
 uint32_t audio_stream_format(audio_source_t source);

@@ -80,13 +80,6 @@ void audio_stream_live_info(audio_live_info_t *info)
     };
 }
 
-stream_result_t audio_stream_set_all_formats(uint32_t ble_format, uint32_t usb_format)
-{
-    (void)ble_format;
-    if (!usb_format) return STREAM_OK;
-    return audio_stream_command(AUDIO_SOURCE_USB, AUDIO_COMMAND_FORMAT, usb_format);
-}
-
 bool usb_microphone_source_ready(audio_source_t source)
 {
     return source == AUDIO_SOURCE_USB && !offline_selected && profile_change_at == 0;

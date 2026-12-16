@@ -1,4 +1,4 @@
-import type { AudioConnection, ConnectionKind, DeviceAllFormats } from "./api";
+import type { AudioConnection, ConnectionKind } from "./api";
 import { createDevices } from "./devices";
 import type { DeviceState } from "./devices";
 import { feedback } from "./feedback";
@@ -399,16 +399,6 @@ export const player = {
     publish({ controlling: true });
     try {
       await devices.setFormat(id, format);
-    } finally {
-      publish({ controlling: false });
-      preloadFirst();
-    }
-  },
-  async setDeviceAllFormats(id: string, formats: DeviceAllFormats): Promise<void> {
-    if (state.controlling || active?.started()) throw new LocalizedError(messages.deviceSampleRate.busy);
-    publish({ controlling: true });
-    try {
-      await devices.setAllFormats(id, formats);
     } finally {
       publish({ controlling: false });
       preloadFirst();

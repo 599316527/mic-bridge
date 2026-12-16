@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { decodeAllFormats, decodeLiveStatus, decodeMicMode, decodeStatus, encodeAllFormats, encodeMicMode, ProtocolError } from "./api";
+import { decodeLiveStatus, decodeMicMode, decodeStatus, encodeMicMode, ProtocolError } from "./api";
 
 test("decodes acknowledged BLE progress using little endian fields and the view offset", () => {
   const wire = Buffer.from("050100000200000000000800003b000000000000003b000000004000007701000000000005020001", "hex");
@@ -60,18 +60,4 @@ test("decodes live hardware status including Bluetooth microphone capture state 
   expect(() => decodeLiveStatus(new DataView(Uint8Array.of(2, 0, 0, 0).buffer))).toThrow(ProtocolError);
   expect(() => decodeLiveStatus(new DataView(Uint8Array.of(1, 0, 0, 4).buffer))).toThrow(ProtocolError);
   expect(() => decodeLiveStatus(new DataView(Uint8Array.of(1, 0, 0).buffer))).toThrow(ProtocolError);
-});
-
-test("encodes and decodes unified BLE and USB audio formats", () => {
-  expect(decodeAllFormats(undefined)).toBeUndefined();
-  const dual = { ble: { sampleRate: 16000, channels: 1 as const }, usb: { sampleRate: 48000, channels: 2 as const } };
-  const encodedDual = encodeAllFormats(dual);
-  expect(decodeAllFormats(new DataView(encodedDual.buffer))).toEqual(dual);
-
-  const usbOnly = { usb: { sampleRate: 32000, channels: 1 as const } };
-  const encodedUsbOnly = encodeAllFormats(usbOnly);
-  expect(decodeAllFormats(new DataView(encodedUsbOnly.buffer))).toEqual({ ble: undefined, usb: usbOnly.usb });
-
-  expect(() => decodeAllFormats(new DataView(new ArrayBuffer(7)))).toThrow(ProtocolError);
-  expect(() => decodeAllFormats(new DataView(new ArrayBuffer(8)))).toThrow(ProtocolError);
 });

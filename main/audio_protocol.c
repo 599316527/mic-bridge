@@ -248,33 +248,3 @@ void audio_protocol_live_status(uint8_t value[AUDIO_LIVE_STATUS_SIZE])
     value[2] = (uint8_t)bt_rate_khz;
     value[3] = (uint8_t)info.selected_source;
 }
-
-void audio_protocol_formats(uint8_t value[AUDIO_FORMATS_SIZE])
-{
-    memset(value, 0, AUDIO_FORMATS_SIZE);
-    const uint32_t usb = audio_stream_format(AUDIO_SOURCE_USB);
-    value[4] = (uint8_t)AUDIO_FORMAT_RATE(usb);
-    value[5] = (uint8_t)(AUDIO_FORMAT_RATE(usb) >> 8);
-    value[6] = (uint8_t)AUDIO_FORMAT_CHANNELS(usb);
-#ifdef MICBRIDGE_RP2040
-    value[3] = 0x02u;
-#else
-    const uint32_t ble = audio_stream_format(AUDIO_SOURCE_BLE);
-    value[0] = (uint8_t)AUDIO_FORMAT_RATE(ble);
-    value[1] = (uint8_t)(AUDIO_FORMAT_RATE(ble) >> 8);
-    value[2] = (uint8_t)AUDIO_FORMAT_CHANNELS(ble);
-    value[3] = 0x03u;
-#endif
-}
-
-bool audio_protocol_set_formats(const uint8_t value[AUDIO_FORMATS_SIZE])
-{
-    const uint16_t ble_rate = (uint16_t)value[0] | ((uint16_t)value[1] << 8);
-    const uint8_t ble_ch = value[2];
-    const uint8_t flags = value[3];
-    const uint16_t usb_rate = (uint16_t)value[4] | ((uint16_t)value[5] << 8);
-    const uint8_t usb_ch = value[6];
-    const uint32_t ble_fmt = (flags & 0x01u) ? AUDIO_FORMAT(ble_rate, ble_ch) : 0;
-    const uint32_t usb_fmt = (flags & 0x02u) ? AUDIO_FORMAT(usb_rate, usb_ch) : 0;
-    return audio_stream_set_all_formats(ble_fmt, usb_fmt) == STREAM_OK;
-}

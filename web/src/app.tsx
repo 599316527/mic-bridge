@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import {
   IconBluetooth,
   IconBroadcast,
+  IconBrandGithub,
   IconDeviceUsb,
   IconDevices,
   IconInfoCircle,
@@ -280,7 +281,24 @@ function App() {
                 </GlassButton>
               )}
 
-              <SettingsButton state={state} />
+              {page === "overview" ? (
+                <GlassButton
+                  asChild
+                  size="md"
+                  icon={<IconBrandGithub aria-hidden="true" />}
+                  className="!size-10 !px-0"
+                >
+                  <a
+                    href="https://github.com/599316527/mic-bridge"
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="GitHub"
+                    title="GitHub"
+                  />
+                </GlassButton>
+              ) : (
+                <SettingsButton state={state} />
+              )}
             </div>
           </div>
         </header>

@@ -1,3 +1,4 @@
+import { HidPanel } from "./hid-panel";
 import {
   IconBluetooth,
   IconBroadcast,
@@ -270,6 +271,7 @@ export function StreamView({
                 )}
               </>
             )}
+            <HidPanel devices={state.devices} selectedIds={state.streamDeviceIds} />
           </div>
         </aside>
       </div>

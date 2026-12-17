@@ -1,3 +1,5 @@
+import { decodeHidStatus, hidActions } from "./hid";
+import type { HidControl } from "./hid";
 import { z } from "zod";
 import { decodeDeviceName, deviceNamePrefix, validDeviceSuffix } from "./device-name";
 import type { DeviceName } from "./device-name";
@@ -101,6 +103,8 @@ type AudioLink = {
   readonly writePairingConfig: (value: Uint8Array<ArrayBuffer>) => Promise<void>;
   readonly readMicMode?: (() => Promise<DataView | undefined>) | undefined;
   readonly writeMicMode?: ((value: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
+  readonly readHid?: (() => Promise<DataView | undefined>) | undefined;
+  readonly writeHid?: ((action: number) => Promise<void>) | undefined;
   readonly readLiveStatus?: (() => Promise<DataView | undefined>) | undefined;
   readonly pair?: ((code: string) => Promise<void>) | undefined;
   readonly supportsRestart: () => Promise<boolean>;
@@ -154,6 +158,7 @@ export type ConnectionTarget =
 export type AudioCommand = "begin" | "beginOpus" | "play" | "stop" | "pause" | "resume" | "prefill" | "sampleRate" | "format";
 
 export type AudioConnection = AudioFormat & {
+  readonly hid?: HidControl | undefined;
   readonly supportsSampleRate: boolean;
   readonly supportsChannels: boolean;
   readonly firmwareVersion: string | undefined;
@@ -252,6 +257,7 @@ async function connectBluetooth(device: BluetoothDevice, onDisconnect: () => voi
     const pairingConfig = await optionalCharacteristic("10");
     const micMode = await optionalCharacteristic("11");
     const liveStatus = await optionalCharacteristic("12");
+    const hid = await optionalCharacteristic("13");
     const command = await remote.getCharacteristic(uuid("2"));
     const data = await remote.getCharacteristic(uuid("3"));
     const status = await remote.getCharacteristic(uuid("4"));
@@ -334,6 +340,11 @@ async function connectBluetooth(device: BluetoothDevice, onDisconnect: () => voi
           if (!gatt.connected) throw error;
           throw new ProtocolError(messages.deviceMicMode.failed, { cause: error });
         }
+      },
+      async readHid() { return hid?.readValue(); },
+      async writeHid(action: number) {
+        if (!hid) throw new ProtocolError(messages.hid.unavailable);
+        await hid.writeValueWithResponse(Uint8Array.of(action));
       },
       async readLiveStatus() { return liveStatus?.readValue(); },
       async writeName(value) {
@@ -498,6 +509,15 @@ export async function connect(target: ConnectionTarget, onDisconnect: (reason?: 
       savedMicMode = saved;
       return saved;
     }) : undefined;
+    const hidState = decodeHidStatus(await operation(async () => link.readHid?.()));
+    const hid: HidControl | undefined = hidState && link.writeHid ? {
+      read: () => operation(async () => {
+        const status = decodeHidStatus(await link.readHid!());
+        if (!status) throw new ProtocolError(messages.hid.unavailable);
+        return status;
+      }),
+      press: action => operation(() => link.writeHid!(hidActions[action])),
+    } : undefined;
     const readLiveStatus = link.readLiveStatus
       ? () => operation(async () => decodeLiveStatus(await link.readLiveStatus!()))
       : undefined;
@@ -596,6 +616,7 @@ export async function connect(target: ConnectionTarget, onDisconnect: (reason?: 
       setPairingCode,
       get micMode() { return savedMicMode; },
       setMicMode,
+      hid,
       readLiveStatus,
       firmwareVersion: link.firmwareVersion, close, readAudio, waitForAudioAck, deviceName, rename, restart, offline,
       async control(action, argument) {

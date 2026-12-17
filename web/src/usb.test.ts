@@ -112,6 +112,8 @@ test.each([
   let peerSuffix = "5678";
   let peerPairingCode = "00123";
   let peerRestarts = 0;
+  let peerHidLeds = 0;
+  const peerHidActions: number[] = [];
   const peer = {
     ...link, serialNumber: "DEADBEEF5678",
     async open() { this.opened = true; },
@@ -119,6 +121,9 @@ test.each([
     async claimInterface() {},
     async controlTransferIn(request: USBControlTransferParameters) {
       if (!this.opened) return { status: "stall" };
+      if (request.request === 0x50 && esp32 && configurable) {
+        return { status: "ok", data: new DataView(Uint8Array.of(1, 1, peerHidLeds, 3, 0x3a, 0x30, productId & 0xff, productId >> 8).buffer) };
+      }
       if (request.request === 0x4d && esp32 && configurable) {
         return { status: "ok", data: new DataView(encodePairingConfig(peerPairingCode).buffer) };
       }
@@ -141,6 +146,10 @@ test.each([
     },
     async controlTransferOut(request: USBControlTransferParameters, value?: DataView | Uint8Array) {
       if (!this.opened) throw new Error("Command sent to a closed device");
+      if (request.request === 0x50 && esp32 && configurable && value) {
+        peerHidActions.push(new Uint8Array(value.buffer, value.byteOffset, value.byteLength)[0]!);
+        return { status: "ok", bytesWritten: value.byteLength };
+      }
       if (request.request === 0x4d && esp32 && configurable && value) {
         peerPairingCode = decodePairingConfig(new DataView(value.buffer, value.byteOffset, value.byteLength))!;
         return { status: "ok", bytesWritten: value.byteLength };
@@ -214,6 +223,22 @@ test.each([
     } else {
       expect(other.pairingCode).toBeUndefined();
       expect(other.setPairingCode).toBeUndefined();
+    }
+    if (esp32 && configurable) {
+      expect(other.hid).toBeDefined();
+      expect((await other.hid!.read()).mute).toBe(false);
+      await other.hid!.press("mute");
+      expect((await other.hid!.read()).mute).toBe(false); // Wait for the host's output report.
+      peerHidLeds = 5;
+      expect(await other.hid!.read()).toMatchObject({ ring: true, mute: true, offHook: false, vid: vendorId, pid: productId });
+      await other.hid!.press("answer");
+      peerHidLeds = 6;
+      expect(await other.hid!.read()).toMatchObject({ ring: false, offHook: true, mute: true });
+      peerHidLeds = 1;
+      await other.hid!.press("reject");
+      expect(peerHidActions).toEqual([1, 2, 3]);
+    } else {
+      expect(other.hid).toBeUndefined();
     }
     expect(other.deviceName?.suffix).toBe("5678");
     if (!other.rename) throw new Error("Device naming capability was not detected");

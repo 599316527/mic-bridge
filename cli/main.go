@@ -93,7 +93,7 @@ func rootCommand() *cobra.Command {
 			return nil
 		}}
 	rename.Flags().BoolVar(&restartAfterRename, "restart", false, "Restart the device after saving")
-	root.AddCommand(rename, configureCommand(&selectedID))
+	root.AddCommand(rename, configureCommand(&selectedID), hidCommand(&selectedID))
 	root.AddCommand(&cobra.Command{Use: "restart", Short: "Restart the selected device", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), 15*time.Second)

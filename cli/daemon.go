@@ -31,10 +31,12 @@ type request struct {
 	Indexes     []int           `json:"indexes,omitempty"`
 	Suffix      string          `json:"suffix,omitempty"`
 	Restart     bool            `json:"restart,omitempty"`
+	HIDAction   string          `json:"hid_action,omitempty"`
 	PairingCode *string         `json:"pairing_code,omitempty"`
 }
 
 type response struct {
+	HID        *hidStatus      `json:"hid,omitempty"`
 	Target     target          `json:"target"`
 	Firmware   string          `json:"firmware,omitempty"`
 	Status     audioStatus     `json:"status"`
@@ -156,6 +158,12 @@ func runDaemon(ctx context.Context, selected target) error {
 		} else if req.Command == "offline-list" || req.Command == "offline-delete" {
 			report, err := d.offline(r.Context(), req.Indexes)
 			out.Offline = &report
+			if err != nil {
+				out.Error = err.Error()
+			}
+		} else if req.Command == "hid" {
+			hid, err := d.controlHID(req.HIDAction)
+			out.HID = &hid
 			if err != nil {
 				out.Error = err.Error()
 			}

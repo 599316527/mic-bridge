@@ -14,7 +14,7 @@ bool audio_stream_source_ready(audio_source_t source);
 #else
 
 #define USB_MIC_INTERFACE 1
-#if CONFIG_MICBRIDGE_STICKS3
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_MICBRIDGE_STICKS3
 #define USB_SPEAKER_CONTROL_INTERFACE 4
 #define USB_SPEAKER_STREAM_INTERFACE 5
 #else

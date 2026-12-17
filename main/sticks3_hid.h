@@ -26,3 +26,8 @@ void sticks3_hid_reset(void);
 uint8_t sticks3_hid_leds(void);
 void sticks3_hid_action(sticks3_hid_action_t action);
 sticks3_hid_action_t sticks3_hid_take_sent_call_action(void);
+
+// Control transport: version, ready/absolute flags, host LEDs, report ID, VID/PID (LE).
+#define STICKS3_HID_STATUS_SIZE 8
+void sticks3_hid_status(uint8_t value[STICKS3_HID_STATUS_SIZE]);
+bool sticks3_hid_control(uint8_t action);

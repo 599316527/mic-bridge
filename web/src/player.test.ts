@@ -187,3 +187,58 @@ test("toggleStreamDevice selects and deselects streaming target devices without 
   await player.toggleStreamDevice("usb");
   expect(player.snapshot().streamDeviceIds).toEqual(["usb"]);
 });
+
+const { createElement } = await import("react");
+const { renderToStaticMarkup } = await import("react-dom/server");
+const { HidPanel } = await import("./hid-panel");
+const { StreamView } = await import("./stream-view");
+const { messages } = await import("./i18n");
+const hidDevice: deviceModule.Device = {
+  id: "usb:hid-test", kind: "usb", name: "MicBridge-Test", suffix: "Test",
+  state: "online", error: "", board: "esp32s3", supportsHid: true,
+  supportsRestart: false, supportsSampleRate: false, supportsChannels: false, supportsStorage: false,
+  firmwareVersion: "0.3.2", sampleRate: 16000, channels: 1,
+};
+
+test.each([
+  { label: "no devices", devices: [] },
+  { label: "no HID support", devices: [{ ...hidDevice, supportsHid: false }] },
+  { label: "disconnected HID device", devices: [{ ...hidDevice, state: "offline" as const }] },
+])("HID panel stays hidden with $label", ({ devices }) => {
+  const markup = renderToStaticMarkup(createElement(HidPanel, { devices, selectedIds: [] }));
+  expect(markup).not.toContain(messages.hid.connect);
+  expect(markup).not.toContain(messages.hid.rotate);
+  expect(markup).toBe("");
+  expect(markup).not.toContain("<button");
+});
+
+test("HID panel renders before the first host status is read", () => {
+  const markup = renderToStaticMarkup(createElement(HidPanel, { devices: [hidDevice], selectedIds: [hidDevice.id] }));
+  expect(markup).toContain(messages.hid.model);
+  expect(markup).not.toContain(messages.hid.waiting);
+  expect(markup).not.toContain('role="status"');
+  expect(markup).not.toContain("<button");
+});
+
+test("stream page hides HID controls with no connected device", () => {
+  const markup = renderToStaticMarkup(createElement(StreamView, {
+    state: { ...player.snapshot(), devices: [], streamDeviceIds: [], tracks: [] },
+    versions: null, onAddFiles: () => {}, onConnect: () => {},
+  }));
+  expect(markup).not.toContain(messages.hid.title);
+  expect(markup).not.toContain(messages.hid.connect);
+  expect(markup).not.toContain(messages.hid.rotate);
+  expect(markup).toContain(messages.addAudio);
+  const sidebar = markup.slice(markup.indexOf("<aside"), markup.indexOf("</aside>"));
+  expect(sidebar).not.toContain(messages.hid.title);
+});
+
+test("stream page shows HID below targets when a capable device is connected", () => {
+  const markup = renderToStaticMarkup(createElement(StreamView, {
+    state: { ...player.snapshot(), devices: [hidDevice], streamDeviceIds: [hidDevice.id], tracks: [] },
+    versions: null, onAddFiles: () => {}, onConnect: () => {},
+  }));
+  const sidebar = markup.slice(markup.indexOf("<aside"), markup.indexOf("</aside>"));
+  expect(sidebar).toContain(messages.hid.title);
+  expect(sidebar.indexOf(messages.streamView.targetDevices)).toBeLessThan(sidebar.indexOf(messages.hid.title));
+});

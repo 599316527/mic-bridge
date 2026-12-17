@@ -17,6 +17,7 @@ export type Device = {
   readonly supportsSampleRate: boolean;
   readonly supportsChannels: boolean;
   readonly supportsStorage: boolean;
+  readonly supportsHid?: boolean;
   readonly board: "esp32s3" | "pico";
   readonly state: "connecting" | "online" | "offline" | "restarting";
   readonly error: string;
@@ -128,6 +129,7 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
         supportsSampleRate: link.supportsSampleRate,
         supportsChannels: link.supportsChannels, channels: link.channels,
         supportsStorage: !!link.offline,
+        supportsHid: !!link.hid,
         pairingCode: link.pairingCode, pairingRequest: 0,
         micMode: link.micMode,
       };

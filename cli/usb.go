@@ -87,3 +87,13 @@ func waitUSBProfile(ctx context.Context, id string, expected audioProfile) (link
 		device.close()
 	}
 }
+
+func (l *usbLink) readHID(buf []byte) (int, error) { return l.readOptional(0x50, buf) }
+
+func (l *usbLink) writeHID(action byte) error {
+	n, err := l.control(0x41, 0x50, []byte{action})
+	if err == nil && n != 1 {
+		return fmt.Errorf("short USB HID command: %d of 1 bytes", n)
+	}
+	return err
+}

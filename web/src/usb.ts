@@ -154,6 +154,16 @@ async function openUsbDevice(usb: USB, device: USBDevice, onDisconnect: () => vo
           throw new UsbConnectionError(messages.deviceMicMode.failed);
         }
       },
+      async readHid(): Promise<DataView | undefined> {
+        const result = await device.controlTransferIn(request(0x50), 8);
+        if (result.status === "stall") return undefined;
+        if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.errors.usbTransferFailed);
+        return result.data;
+      },
+      async writeHid(action: number): Promise<void> {
+        const result = await device.controlTransferOut(request(0x50), Uint8Array.of(action));
+        if (result.status !== "ok" || result.bytesWritten !== 1) throw new UsbConnectionError(messages.hid.failed);
+      },
       async readLiveStatus(): Promise<DataView | undefined> {
         const result = await device.controlTransferIn(request(0x4f), 4);
         if (result.status === "stall") return undefined;

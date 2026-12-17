@@ -6,7 +6,7 @@
 #include "usb_audio_link.h"
 #include "usb_microphone.h"
 
-#if CONFIG_MICBRIDGE_STICKS3
+#if CFG_TUD_HID
 #include "sticks3_hid.h"
 
 #define USB_HID_BYTES TUD_HID_INOUT_DESC_LEN
@@ -87,7 +87,7 @@ static uint8_t configuration[] = {
         USB_AUDIO_LINK_SUBCLASS, USB_AUDIO_LINK_PROTOCOL, 4,
     7, TUSB_DESC_ENDPOINT, USB_AUDIO_LINK_OUT, TUSB_XFER_BULK,
         U16_TO_U8S_LE(USB_AUDIO_LINK_MAX_PACKET), 0,
-#if CONFIG_MICBRIDGE_STICKS3
+#if CFG_TUD_HID
     TUD_HID_INOUT_DESCRIPTOR(USB_HID_INTERFACE, 0, HID_ITF_PROTOCOL_NONE, sizeof(telephony_relative),
                              USB_HID_OUT, USB_HID_IN, USB_HID_PACKET_BYTES, 5),
 #endif
@@ -144,7 +144,7 @@ const uint8_t *tud_descriptor_device_cb(void)
     const uint8_t rate_index = rate == 48000 ? 3 : rate == 32000 ? 2 : rate == 24000 ? 1 : 0;
     const uint16_t version = usb_microphone_channels() == 2 ? 0x0130 : 0x0120;
     device.bcdDevice = version + (source == AUDIO_SOURCE_SPEAKER ? 8 : 4 * source + rate_index);
-#if CONFIG_MICBRIDGE_STICKS3
+#if CFG_TUD_HID
     // Use a new USB revision for numbered HID reports and keep Rel and Abs distinct.
     device.bcdDevice += sticks3_hid_mute_absolute() ? 0x0240 : 0x0200;
 #endif

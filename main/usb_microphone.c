@@ -10,7 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "tusb.h"
-#if CONFIG_MICBRIDGE_STICKS3
+#if CFG_TUD_HID
 #include "sticks3_hid.h"
 #endif
 
@@ -68,7 +68,7 @@ static void update_profile(void)
 static void reconnect_profile(void *arg)
 {
     (void)arg;
-#if CONFIG_MICBRIDGE_STICKS3
+#if CFG_TUD_HID
     sticks3_hid_apply_mute_mode();
 #endif
     update_profile();
@@ -88,7 +88,7 @@ static void apply_profile(void *arg)
     const uint32_t format = audio_stream_format(source);
     const uint32_t next = format << 2 | (uint32_t)source;
     bool hid_changed = false;
-#if CONFIG_MICBRIDGE_STICKS3
+#if CFG_TUD_HID
     hid_changed = sticks3_hid_requested_mute_absolute() != sticks3_hid_mute_absolute();
 #endif
     if (!previous || (previous == next && !hid_changed)) return;
@@ -102,7 +102,7 @@ static void apply_profile(void *arg)
         return;
     }
     tud_disconnect();
-#if CONFIG_MICBRIDGE_STICKS3
+#if CFG_TUD_HID
     sticks3_hid_reset();
 #endif
     atomic_store(&microphone_profile, 0);
@@ -149,7 +149,7 @@ esp_err_t usb_microphone_init(void)
         return error;
     }
     update_profile();
-#if CONFIG_MICBRIDGE_STICKS3
+#if CFG_TUD_HID
     sticks3_hid_init();
 #endif
     if (!tusb_init()) {
@@ -290,7 +290,7 @@ bool tud_audio_set_itf_close_EP_cb(uint8_t rhport, const tusb_control_request_t 
 
 void tud_umount_cb(void)
 {
-#if CONFIG_MICBRIDGE_STICKS3
+#if CFG_TUD_HID
     sticks3_hid_reset();
 #endif
     reset_mic_frame();

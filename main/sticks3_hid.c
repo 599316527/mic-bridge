@@ -4,6 +4,7 @@
 
 #include "device/usbd_pvt.h"
 #include "nvs.h"
+#include "device_identity.h"
 #include "tusb.h"
 #include "usb_microphone.h"
 
@@ -71,6 +72,30 @@ void sticks3_hid_reset(void)
 uint8_t sticks3_hid_leds(void)
 {
     return atomic_load(&leds);
+}
+
+void sticks3_hid_status(uint8_t value[STICKS3_HID_STATUS_SIZE])
+{
+    value[0] = 1;
+    value[1] = (tud_mounted() && !tud_suspended() ? 1u : 0u) |
+        (sticks3_hid_requested_mute_absolute() ? 2u : 0u);
+    value[2] = sticks3_hid_leds();
+    value[3] = STICKS3_HID_REPORT_ID;
+    value[4] = (uint8_t)DEVICE_USB_VENDOR_ID;
+    value[5] = DEVICE_USB_VENDOR_ID >> 8;
+    value[6] = (uint8_t)DEVICE_USB_PRODUCT_ID;
+    value[7] = DEVICE_USB_PRODUCT_ID >> 8;
+}
+
+bool sticks3_hid_control(uint8_t action)
+{
+    if (action < STICKS3_HID_TOGGLE_MUTE || action > STICKS3_HID_REJECT ||
+        !tud_mounted() || tud_suspended()) return false;
+    const uint8_t state = sticks3_hid_leds();
+    if (action != STICKS3_HID_TOGGLE_MUTE &&
+        (!(state & STICKS3_HID_LED_RING) || (state & STICKS3_HID_LED_OFF_HOOK))) return false;
+    sticks3_hid_action((sticks3_hid_action_t)action);
+    return true;
 }
 
 sticks3_hid_action_t sticks3_hid_take_sent_call_action(void)

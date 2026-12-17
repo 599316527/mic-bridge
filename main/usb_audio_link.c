@@ -8,6 +8,9 @@
 #endif
 #include "tusb.h"
 #include "usb_audio_link.h"
+#if CFG_TUD_HID
+#include "sticks3_hid.h"
+#endif
 
 #define USB_AUDIO_STATUS_REQUEST 0x40
 #define USB_AUDIO_COMMAND_REQUEST 0x41
@@ -25,6 +28,7 @@
 #define USB_DEVICE_PAIRING_CONFIG_REQUEST 0x4d
 #define USB_DEVICE_MIC_MODE_REQUEST 0x4e
 #define USB_DEVICE_LIVE_STATUS_REQUEST 0x4f
+#define USB_DEVICE_HID_REQUEST 0x50
 #define USB_AUDIO_HEADER_SIZE 12
 
 static stream_result_t last_result;
@@ -230,6 +234,20 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, const tusb_contro
         if (stage != CONTROL_STAGE_SETUP) return true;
         requests = audio_protocol_next_track_requests(AUDIO_SOURCE_USB);
         return tud_control_xfer(rhport, request, &requests, sizeof(requests));
+    }
+#endif
+#if CFG_TUD_HID
+    case USB_DEVICE_HID_REQUEST: {
+        static uint8_t hid[STICKS3_HID_STATUS_SIZE];
+        if (request->wIndex != link_itf || request->wValue != 0) return false;
+        if (request->bmRequestType == 0xc1) {
+            if (stage != CONTROL_STAGE_SETUP) return true;
+            sticks3_hid_status(hid);
+            return tud_control_xfer(rhport, request, hid, sizeof(hid));
+        }
+        if (request->bmRequestType != 0x41 || request->wLength != 1) return false;
+        if (stage == CONTROL_STAGE_SETUP) return tud_control_xfer(rhport, request, hid, 1);
+        return stage != CONTROL_STAGE_DATA || sticks3_hid_control(hid[0]);
     }
 #endif
     case USB_DEVICE_LIVE_STATUS_REQUEST: {

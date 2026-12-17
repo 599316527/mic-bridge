@@ -110,6 +110,45 @@ two bytes per channel per sample. The browser converts files to the configured
 sample rate and channel count.
 The Mac keeps its existing network; firmware does not enable Wi-Fi.
 
+## HID microphone controls
+
+ESP32-S3 and StickS3 expose the same USB Telephony HID protocol. Connect the
+board's native USB data port to the phone or computer running the calling app.
+Control the board over USB or BLE from the streaming page's **HID control** panel
+or the CLI. ESP32-S3 needs no screen or physical call buttons.
+
+The panel below Streaming Targets shows a flat conference speakerphone with a
+perforated grille, a triangular control panel, and three clickable buttons.
+Drag the model to rotate it and scroll to zoom. The microphone glows green when
+unmuted and red when muted. Incoming calls animate the light rings and illuminate
+Answer and Reject; the Answer light stays on while the host reports Off-Hook.
+Each button plays a different sound. Host output reports determine the displayed
+state, so sending Answer does not immediately mark a call as connected.
+The calling app must support USB Telephony HID and send its LED output reports.
+
+```sh
+micbridge connect usb <usb-serial>   # or connect bt <device-id>
+micbridge hid status
+micbridge hid status --watch --json
+micbridge hid mute                 # toggle microphone mute
+micbridge hid answer               # incoming calls only
+micbridge hid reject               # incoming calls only
+```
+
+Use `--serial <device-id>` to target a particular connected board. The firmware
+keeps its existing VID/PID: ESP32-S3 `303A:4001`, StickS3 `303A:8456`.
+HID report ID remains **3**. Input bits 0/1/2 are Hook Switch, Phone Mute,
+and Drop; output bits 0/1/2 are Ring, Off-Hook, and Mute. Relative/absolute
+mute behavior continues to use the existing StickS3 implementation.
+
+The control transport reads eight bytes through vendor request `0x50` on the
+existing USB data interface or BLE characteristic
+`83b90013-0c40-4b33-ae46-8a7b612bed12`: version `1`, flags (bit 0 USB HID
+connected and awake; bit 1 absolute mute mode), host LED bits, report ID `3`,
+then little-endian VID and PID. Writing one byte (`1` Mute, `2` Answer, `3`
+Reject) queues the existing HID action. BLE control requires the board's USB
+HID connection to a host; these controls do not emulate a Bluetooth headset.
+
 ## Offline playback
 
 Open the **Offline** tab and connect your device. Choose playlist files or add

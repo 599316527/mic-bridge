@@ -178,6 +178,16 @@ const en = {
     resetChanges: "Reset",
     noChanges: "No unsaved changes",
   },
+  hid: {
+    title: "HID control", device: "Microphone device", model: "Interactive desktop conference microphone",
+    rotate: "Drag to rotate · scroll to zoom", mute: "Microphone", answer: "Answer", reject: "Reject",
+    muted: "Muted", unmuted: "Microphone on", ringing: "Incoming call", inCall: "In call · Off-Hook",
+    idle: "Standby", connect: "Connect an ESP32S3 or StickS3 with HID firmware to control its microphone.",
+    usbRequired: "Connect the device’s USB to the phone or computer receiving calls.",
+    unavailable: "HID control is unavailable on this device.", failed: "Could not send the HID button press.",
+    soundFailed: "Could not play the button sound.",
+    waiting: "Reading HID state…", modelFailed: "Could not load the 3D microphone.",
+  },
   streamView: {
     targetDevices: "Streaming Targets",
     targetSelected: (selected: number, online: number) => `${selected} selected · ${online} online`,
@@ -300,6 +310,8 @@ const en = {
     picoBoardOption: "Raspberry Pi Pico (RP2040)",
     connectionLabel: "Connection",
     micModeLabel: "Mic mode",
+    hidSupported: "Supported",
+    hidUnsupported: "Not supported yet",
     boardCaps: {
       esp32: { connection: "USB / Bluetooth / Offline", mic: "USB Mic" },
       "esp32-classic": { connection: "BLE", mic: "Bluetooth Mic" },
@@ -577,6 +589,16 @@ const zh: typeof en = {
     resetChanges: "重置",
     noChanges: "暂无未保存修改",
   },
+  hid: {
+    title: "HID 控制", device: "麦克风设备", model: "可交互的桌面会议室麦克风",
+    rotate: "拖动旋转 · 滚轮缩放", mute: "麦克风", answer: "接听", reject: "拒接",
+    muted: "已静音", unmuted: "麦克风开启", ringing: "来电响铃", inCall: "通话中 · Off-Hook",
+    idle: "待机", connect: "连接已支持 HID 的 ESP32S3 或 StickS3，控制桌面麦克风。",
+    usbRequired: "将设备 USB 连接到接听电话的手机或电脑。",
+    unavailable: "此设备暂不支持 HID 控制。", failed: "HID 按键发送失败。",
+    soundFailed: "按键音效播放失败。",
+    waiting: "正在读取 HID 状态…", modelFailed: "3D 麦克风加载失败。",
+  },
   streamView: {
     targetDevices: "推流目标设备",
     targetSelected: (selected: number, online: number) => `已选 ${selected} 台 · ${online} 台在线`,
@@ -699,6 +721,8 @@ const zh: typeof en = {
     picoBoardOption: "Raspberry Pi Pico（RP2040）开发板",
     connectionLabel: "连接方式",
     micModeLabel: "麦克风模式",
+    hidSupported: "支持",
+    hidUnsupported: "暂不支持",
     boardCaps: {
       esp32: { connection: "USB / 蓝牙 / 离线", mic: "USB 麦克风" },
       "esp32-classic": { connection: "BLE", mic: "蓝牙麦克风" },

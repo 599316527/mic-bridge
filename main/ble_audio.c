@@ -15,6 +15,9 @@
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 #include "usb_microphone.h"
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_MICBRIDGE_STICKS3
+#include "sticks3_hid.h"
+#endif
 
 static const char *TAG = "ble_audio";
 static uint8_t address_type;
@@ -46,6 +49,9 @@ static const ble_uuid128_t store_segments_uuid = AUDIO_UUID(13);
 static const ble_uuid128_t pairing_uuid = AUDIO_UUID(15);
 static const ble_uuid128_t pairing_config_uuid = AUDIO_UUID(16);
 static const ble_uuid128_t live_status_uuid = AUDIO_UUID(18);
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_MICBRIDGE_STICKS3
+static const ble_uuid128_t hid_uuid = AUDIO_UUID(19);
+#endif
 #if CONFIG_MICBRIDGE_STICKS3
 static const ble_uuid128_t next_track_uuid = AUDIO_UUID(14);
 #endif
@@ -293,6 +299,26 @@ static int access_live_status(uint16_t connection, uint16_t handle,
     return os_mbuf_append(ctxt->om, value, sizeof(value)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_MICBRIDGE_STICKS3
+static int access_hid(uint16_t connection, uint16_t handle,
+                      struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    if (!device_pairing_authorized(connection)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+    (void)handle;
+    (void)arg;
+    uint8_t value[STICKS3_HID_STATUS_SIZE];
+    if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+        sticks3_hid_status(value);
+        return os_mbuf_append(ctxt->om, value, sizeof(value)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+    uint16_t length;
+    if (ble_hs_mbuf_to_flat(ctxt->om, value, 1, &length) != 0 || length != 1) {
+        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    }
+    return sticks3_hid_control(value[0]) ? 0 : BLE_ATT_ERR_UNLIKELY;
+}
+#endif
+
 static const struct ble_gatt_svc_def services[] = {{
     .type = BLE_GATT_SVC_TYPE_PRIMARY,
     .uuid = &service_uuid.u,
@@ -341,6 +367,11 @@ static const struct ble_gatt_svc_def services[] = {{
     }, {
         .uuid = &live_status_uuid.u, .access_cb = access_live_status,
         .flags = BLE_GATT_CHR_F_READ,
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_MICBRIDGE_STICKS3
+    }, {
+        .uuid = &hid_uuid.u, .access_cb = access_hid,
+        .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE,
+#endif
 #if CONFIG_MICBRIDGE_STICKS3
     }, {
         .uuid = &next_track_uuid.u, .access_cb = access_stream_request,

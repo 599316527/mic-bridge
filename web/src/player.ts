@@ -1,3 +1,4 @@
+import type { HidAction } from "./hid";
 import type { AudioConnection, ConnectionKind } from "./api";
 import { createDevices } from "./devices";
 import type { DeviceState } from "./devices";
@@ -359,6 +360,14 @@ export const player = {
   setDeviceMicMode: devices.setMicMode,
   restartDevice: devices.restart,
   refreshDeviceStatus: devices.refreshLiveStatus,
+  async readDeviceHid(id: string) {
+    return devices.connection(id)?.hid?.read();
+  },
+  async pressDeviceHid(id: string, action: HidAction) {
+    const hid = devices.connection(id)?.hid;
+    if (!hid) throw new LocalizedError(messages.hid.unavailable);
+    await hid.press(action);
+  },
   async readDeviceStorage(id: string) {
     const link = devices.connection(id);
     const storage = link?.offline;

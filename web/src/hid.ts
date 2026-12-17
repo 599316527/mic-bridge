@@ -1,0 +1,37 @@
+import { messages } from "./i18n";
+import { LocalizedError } from "./ui-error";
+
+export type HidAction = "mute" | "answer" | "reject";
+export const hidActions: Record<HidAction, number> = { mute: 1, answer: 2, reject: 3 };
+export type HidStatus = {
+  readonly ready: boolean;
+  readonly absoluteMute: boolean;
+  readonly ring: boolean;
+  readonly offHook: boolean;
+  readonly mute: boolean;
+  readonly leds: number;
+  readonly reportId: number;
+  readonly vid: number;
+  readonly pid: number;
+};
+export type HidControl = {
+  readonly read: () => Promise<HidStatus>;
+  readonly press: (action: HidAction) => Promise<void>;
+};
+
+export function decodeHidStatus(view: DataView | undefined): HidStatus | undefined {
+  if (!view) return undefined;
+  if (view.byteLength !== 8 || view.getUint8(0) !== 1 || (view.getUint8(1) & ~3) ||
+      (view.getUint8(2) & ~7) || view.getUint8(3) !== 3) {
+    throw new LocalizedError(messages.errors.protocolVersion);
+  }
+  const flags = view.getUint8(1);
+  const leds = view.getUint8(2);
+  return { ready: !!(flags & 1), absoluteMute: !!(flags & 2), ring: !!(leds & 1),
+    offHook: !!(leds & 2), mute: !!(leds & 4), leds, reportId: view.getUint8(3),
+    vid: view.getUint16(4, true), pid: view.getUint16(6, true) };
+}
+
+export function canPressHid(status: HidStatus | undefined, action: HidAction): boolean {
+  return !!status?.ready && (action === "mute" || (status.ring && !status.offHook));
+}

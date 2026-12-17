@@ -16,6 +16,7 @@ import { isDeviceSelectionCancelled } from "./ui-error";
 type FlashState = { readonly phase: "idle" | "selecting" | "preparing" | "success" | "error" } | FlashProgress;
 
 const boardMeta: Record<FlashBoard, {
+  readonly supportsHid: boolean;
   readonly photoSrc?: string;
   readonly guideSrc?: string;
   readonly guideAlt?: () => string;
@@ -24,6 +25,7 @@ const boardMeta: Record<FlashBoard, {
   readonly versionOf: (versions: FirmwareVersions | null | undefined) => string | undefined;
 }> = {
   esp32: {
+    supportsHid: true,
     photoSrc: "/illustrations/board-esp32s3.webp",
     guideSrc: "/illustrations/firmware-flash.webp",
     guideAlt: () => messages.flash.illustrationAlt,
@@ -32,11 +34,13 @@ const boardMeta: Record<FlashBoard, {
     versionOf: v => v?.version,
   },
   "esp32-classic": {
+    supportsHid: false,
     name: () => messages.flash.esp32ClassicBoardOption,
     guide: () => messages.flash.esp32ClassicBoot,
     versionOf: v => v?.esp32?.version,
   },
   esp32s31: {
+    supportsHid: false,
     photoSrc: "/illustrations/board-esp32s31.webp",
     guideSrc: "/illustrations/firmware-flash-esp32s31.webp",
     guideAlt: () => messages.flash.esp32s31IllustrationAlt,
@@ -45,6 +49,7 @@ const boardMeta: Record<FlashBoard, {
     versionOf: v => v?.esp32s31?.version,
   },
   sticks3: {
+    supportsHid: true,
     photoSrc: "/illustrations/board-sticks3.webp",
     guideSrc: "/illustrations/firmware-flash-sticks3.webp",
     guideAlt: () => messages.flash.sticks3IllustrationAlt,
@@ -53,6 +58,7 @@ const boardMeta: Record<FlashBoard, {
     versionOf: v => v?.sticks3?.version,
   },
   pico: {
+    supportsHid: false,
     photoSrc: "/illustrations/board-pico.webp",
     guideSrc: "/illustrations/firmware-flash-pico.webp",
     guideAlt: () => messages.flash.picoIllustrationAlt,
@@ -146,6 +152,12 @@ export function FirmwarePage({
                   <div className="flex items-center justify-between gap-2">
                     <span className="shrink-0 text-muted-foreground">{messages.flash.micModeLabel}</span>
                     <span className="truncate font-semibold text-foreground">{caps.mic}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="shrink-0 text-muted-foreground">HID</span>
+                    <span className={`font-semibold ${item.supportsHid ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground"}`}>
+                      {item.supportsHid ? messages.flash.hidSupported : messages.flash.hidUnsupported}
+                    </span>
                   </div>
                 </div>
               </button>
@@ -251,6 +263,13 @@ export function FirmwarePage({
             alt={meta.guideAlt?.() ?? ""}
           />
         </div>}
+
+        <div className="flex items-center justify-between gap-2 text-sm">
+          <span className="text-muted-foreground">HID</span>
+          <span className={`font-semibold ${meta.supportsHid ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground"}`}>
+            {meta.supportsHid ? messages.flash.hidSupported : messages.flash.hidUnsupported}
+          </span>
+        </div>
 
         <p className="text-sm font-medium leading-relaxed text-foreground/90">
           {supported ? meta.guide() : pico ? `${messages.flash.picoBootsel} ${messages.flash.picoBrowser}` : messages.flash.browser}

@@ -29,6 +29,8 @@ type bleLink struct {
 	store, segments                   cbgo.Characteristic
 	restartControl, streamButton      cbgo.Characteristic
 	nextTrackButton                   cbgo.Characteristic
+	hid                               cbgo.Characteristic
+	hasHID                            bool
 	ack                               cbgo.Characteristic
 	acks                              bleAckQueue
 	ackSubscribed                     bool
@@ -121,6 +123,8 @@ func (l *bleLink) discover() error {
 				l.streamButton, l.hasStreamButton = characteristic, true
 			case bleNextTrackUUID:
 				l.nextTrackButton, l.hasNextTrack = characteristic, true
+			case bleHIDUUID:
+				l.hid, l.hasHID = characteristic, true
 			case blePairingUUID:
 				l.pairing, l.hasPairing = characteristic, true
 			case blePairingConfigUUID:
@@ -334,4 +338,17 @@ func (l *bleLink) readPairingConfig(buf []byte) (int, error) {
 }
 func (l *bleLink) writePairingConfig(data []byte) error {
 	return l.writeWithResponse(data, l.pairingConfig)
+}
+
+func (l *bleLink) readHID(buf []byte) (int, error) {
+	if !l.hasHID {
+		return 0, nil
+	}
+	return l.read(buf, l.hid)
+}
+func (l *bleLink) writeHID(action byte) error {
+	if !l.hasHID {
+		return errHIDUnsupported
+	}
+	return l.writeWithResponse([]byte{action}, l.hid)
 }

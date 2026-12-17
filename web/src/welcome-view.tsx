@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   IconCheck,
   IconChevronRight,
@@ -10,7 +10,6 @@ import {
 } from "@tabler/icons-react";
 import { GlassButton } from "./components/liquid-glass/glass-button";
 import { GlassCard } from "./components/liquid-glass/glass-card";
-import { GlassTabs } from "./components/liquid-glass/glass-tabs";
 import { DemoShowcase } from "./demo-showcase";
 import { messages } from "./i18n";
 import { useGlassCardLook } from "./lib/glass";
@@ -23,18 +22,7 @@ export function WelcomeView({
   const glass = useGlassCardLook();
   const [sceneIndex, setSceneIndex] = useState(0);
   const [sceneProgress, setSceneProgress] = useState(0);
-  const [compareTab, setCompareTab] = useState<"before" | "after">("after");
-  const [comparePaused, setComparePaused] = useState(false);
   const [copied, setCopied] = useState(false);
-
-  // Subtle auto-rotation between Speaker Replay and Hardware Bridge (pauses on hover or manual click)
-  useEffect(() => {
-    if (comparePaused) return;
-    const timer = setInterval(() => {
-      setCompareTab(prev => (prev === "after" ? "before" : "after"));
-    }, 4500);
-    return () => clearInterval(timer);
-  }, [comparePaused]);
 
   const copyAgentPrompt = async () => {
     try {
@@ -45,8 +33,6 @@ export function WelcomeView({
       // Clipboard may be unavailable in non-HTTPS previews
     }
   };
-
-  const isAfter = compareTab === "after";
 
   return (
     <div className="flex min-w-0 flex-col gap-6 pb-8">
@@ -141,108 +127,135 @@ export function WelcomeView({
         </GlassCard>
       </section>
 
-      {/* 3. Compact Twin Cards: Interactive Comparison Carousel + Concise AI Agent Prompt */}
-      <section className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        {/* Left Card: Compact Interactive Switcher (Speaker Replay vs Hardware Bridge) */}
+      {/* 3. USB recording FAQ and AI agent prompt */}
+      <section className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-y-4">
         <GlassCard
+          role="region"
+          aria-labelledby="home-faq-title"
           tint={glass.tint}
           blur={glass.blur}
-          className="flex min-w-0 flex-col justify-between gap-4 rounded-[28px] p-5 sm:p-6"
-          onMouseEnter={() => setComparePaused(true)}
-          onMouseLeave={() => setComparePaused(false)}
+          className="flex min-w-0 flex-col gap-4 rounded-[28px] p-5 sm:p-6 lg:row-span-2 lg:grid lg:grid-rows-subgrid"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="text-lg font-bold tracking-tight">{messages.welcome.compareTitle}</h3>
-            <GlassTabs<"before" | "after">
-              aria-label={messages.welcome.compareTitle}
-              size="sm"
-              value={compareTab}
-              onValueChange={next => {
-                setCompareTab(next);
-                setComparePaused(true);
-              }}
-              options={[
-                { value: "before", label: messages.welcome.compareBeforeTab },
-                { value: "after", label: messages.welcome.compareAfterTab },
-              ]}
-            />
-          </div>
-
-          <div
-            className={`flex flex-1 flex-col justify-between gap-3 rounded-2xl border p-4 transition-colors duration-200 ${
-              isAfter
-                ? "border-[#007aff]/20 bg-[#007aff]/[0.04] dark:border-[#38a1ff]/25 dark:bg-[#38a1ff]/[0.07]"
-                : "border-rose-500/20 bg-rose-500/[0.04] dark:border-rose-400/25 dark:bg-rose-400/[0.06]"
-            }`}
-          >
-            <img
-              className="h-28 w-full rounded-xl bg-white/85 object-contain p-2 dark:bg-black/25 sm:h-32"
-              src={isAfter ? "/illustrations/speaker-phone-clean.webp" : "/illustrations/speaker-phone-loss.webp"}
-              width="2172"
-              height="724"
-              alt={isAfter ? messages.home.aboutIllustrationAlt : messages.speakerRecordingAlt}
-            />
-            <p className="px-1 text-sm font-semibold leading-snug text-foreground">
-              {isAfter ? messages.welcome.compareAfterLine : messages.welcome.compareBeforeLine}
+          <h3 id="home-faq-title" className="text-lg font-bold tracking-tight">
+            {messages.welcome.faqQuestion}
+          </h3>
+          <div className="flex flex-col gap-4">
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              {messages.welcome.faqAnswer}
             </p>
+            {/* Keep the image out of the desktop row's height calculation. */}
+            <div className="lg:relative lg:flex-1">
+              <img
+                className="h-auto w-full lg:absolute lg:inset-0 lg:h-full lg:object-contain"
+                src="/illustrations/usb-hub-routing.webp"
+                width={2783}
+                height={1177}
+                loading="lazy"
+                alt={messages.welcome.faqDiagramAlt}
+              />
+            </div>
           </div>
         </GlassCard>
 
         {/* Right Card: Concise AI Agent Prompt + Copy Prompt + Download CLI */}
-        <GlassCard tint={glass.tint} blur={glass.blur} className="flex min-w-0 flex-col justify-between gap-4 rounded-[28px] p-5 sm:p-6">
-          <div className="flex min-w-0 flex-1 flex-col gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-lg font-bold tracking-tight">{messages.welcome.cliAgentTitle}</h3>
-              <div className="flex items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/12 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-400/18 dark:text-indigo-300">
-                  <IconRobot className="size-3" aria-hidden="true" />
-                  {messages.welcome.agentBadge}
-                </span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#007aff]/12 px-2.5 py-0.5 text-[11px] font-semibold text-[#005ecb] dark:bg-[#38a1ff]/18 dark:text-[#7ac0ff]">
-                  <IconTerminal2 className="size-3" aria-hidden="true" />
-                  {messages.welcome.cliBadge}
-                </span>
-              </div>
-            </div>
-
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              {messages.welcome.cliAgentDesc}
-            </p>
-
-            <div className="flex flex-1 items-center rounded-2xl border border-indigo-500/20 bg-[#0f1320] p-4 text-[13.5px] leading-relaxed whitespace-pre-line text-slate-100 shadow-inner sm:p-5">
-              {messages.welcome.agentSetupPrompt}
+        <GlassCard
+          tint={glass.tint}
+          blur={glass.blur}
+          className="flex min-w-0 flex-col gap-4 rounded-[28px] p-5 sm:p-6 lg:row-span-2 lg:grid lg:grid-rows-subgrid"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-lg font-bold tracking-tight">{messages.welcome.cliAgentTitle}</h3>
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/12 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-400/18 dark:text-indigo-300">
+                <IconRobot className="size-3" aria-hidden="true" />
+                {messages.welcome.agentBadge}
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#007aff]/12 px-2.5 py-0.5 text-[11px] font-semibold text-[#005ecb] dark:bg-[#38a1ff]/18 dark:text-[#7ac0ff]">
+                <IconTerminal2 className="size-3" aria-hidden="true" />
+                {messages.welcome.cliBadge}
+              </span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2.5">
-            <GlassButton
-              size="md"
-              material="tinted"
-              className={
-                copied
-                  ? "bg-emerald-600 text-white shadow-[0_6px_16px_rgba(16,185,129,0.25)] dark:bg-emerald-500"
-                  : "bg-indigo-600 text-white shadow-[0_6px_16px_rgba(79,70,229,0.26)] dark:bg-indigo-500"
-              }
-              icon={copied ? <IconCheck aria-hidden="true" /> : <IconCopy aria-hidden="true" />}
-              iconPosition="start"
-              onClick={() => void copyAgentPrompt()}
-            >
-              {copied ? messages.welcome.copiedPrompt : messages.welcome.copyPrompt}
-            </GlassButton>
-            <GlassButton
-              asChild
-              size="md"
-              icon={<IconDownload aria-hidden="true" />}
-              iconPosition="start"
-            >
-              <a
-                href="https://github.com/599316527/mic-bridge/releases"
-                target="_blank"
-                rel="noreferrer"
+          <div className="flex min-w-0 flex-col gap-4">
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              {messages.welcome.cliAgentDesc}
+            </p>
+            <div className="flex items-center rounded-2xl border border-indigo-500/20 bg-[#0f1320] p-4 text-[13.5px] leading-relaxed whitespace-pre-line text-slate-100 shadow-inner sm:p-5">
+              {messages.welcome.agentSetupPrompt}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2.5">
+              <GlassButton
+                size="md"
+                material="tinted"
+                className={
+                  copied
+                    ? "bg-emerald-600 text-white shadow-[0_6px_16px_rgba(16,185,129,0.25)] dark:bg-emerald-500"
+                    : "bg-indigo-600 text-white shadow-[0_6px_16px_rgba(79,70,229,0.26)] dark:bg-indigo-500"
+                }
+                icon={copied ? <IconCheck aria-hidden="true" /> : <IconCopy aria-hidden="true" />}
+                iconPosition="start"
+                onClick={() => void copyAgentPrompt()}
               >
-                {messages.welcome.downloadCli}
-              </a>
-            </GlassButton>
+                {copied ? messages.welcome.copiedPrompt : messages.welcome.copyPrompt}
+              </GlassButton>
+              <GlassButton
+                asChild
+                size="md"
+                icon={<IconDownload aria-hidden="true" />}
+                iconPosition="start"
+              >
+                <a
+                  href="https://github.com/599316527/mic-bridge/releases"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {messages.welcome.downloadCli}
+                </a>
+              </GlassButton>
+            </div>
+          </div>
+        </GlassCard>
+      </section>
+
+      {/* 4. Speaker replay and hardware bridge comparison */}
+      <section aria-labelledby="home-comparison-title">
+        <GlassCard
+          tint={glass.tint}
+          blur={glass.blur}
+          className="flex min-w-0 flex-col gap-4 rounded-[28px] p-5 sm:p-6"
+        >
+          <h3 id="home-comparison-title" className="text-lg font-bold tracking-tight">
+            {messages.welcome.compareTitle}
+          </h3>
+          <div className="grid grid-cols-2 gap-3 sm:gap-4">
+            {[
+              {
+                src: "/illustrations/speaker-phone-loss.webp",
+                alt: messages.speakerRecordingAlt,
+                caption: messages.welcome.compareBeforeLine,
+              },
+              {
+                src: "/illustrations/speaker-phone-clean.webp",
+                alt: messages.home.aboutIllustrationAlt,
+                caption: messages.welcome.compareAfterLine,
+              },
+            ].map(({ src, alt, caption }) => (
+              <figure key={src} className="flex min-w-0 flex-col gap-2">
+                <img
+                  className="h-auto w-full rounded-xl bg-white/85 p-1 dark:bg-black/25 sm:p-2"
+                  src={src}
+                  width={2172}
+                  height={724}
+                  loading="lazy"
+                  alt={alt}
+                />
+                <figcaption className="px-1 text-xs font-semibold leading-snug text-foreground sm:text-sm">
+                  {caption}
+                </figcaption>
+              </figure>
+            ))}
           </div>
         </GlassCard>
       </section>

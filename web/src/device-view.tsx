@@ -265,7 +265,9 @@ export function DeviceView({
   readonly versions: FirmwareVersions | null | undefined;
   readonly onConnect: (kind: ConnectionKind, trigger?: Element | null) => void;
 }) {
-  const [focusedDeviceId, setFocusedDeviceId] = useState<string | null>(null);
+  const [focusedDeviceId, setFocusedDeviceId] = useState<string | null>(() =>
+    state.devices.length === 1 ? state.devices[0].id : null,
+  );
   const [subTab, setSubTab] = useState<"settings" | "offline">("settings");
   const bundledVersion = versions?.version;
   const connecting = state.choosing !== undefined;

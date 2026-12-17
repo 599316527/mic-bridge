@@ -25,6 +25,13 @@
       width: 100%;
       height: 100%;
     }
+    #hid-detail {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
     svg#leaders {
       position: absolute;
       inset: 0;
@@ -152,6 +159,7 @@
 <body>
   <div id="stage">
     <canvas id="webgl"></canvas>
+    <canvas id="hid-detail" aria-hidden="true" hidden></canvas>
     <svg id="leaders"></svg>
     <div id="tooltips"></div>
     <div id="subtitle" role="status" aria-live="polite"></div>
@@ -182,7 +190,7 @@ if (new URLSearchParams(location.search).has('preloaded')) {
   }
   window.addEventListener('message', start);
 } else {
-  void load('./film.js?v=3f2cae15ec093aa4');
+  void load('./film.js?v=526c95e16fad728d');
 }
 </script>
 </body>

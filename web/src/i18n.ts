@@ -524,7 +524,7 @@ const zh: typeof en = {
     demoPause: "暂停演示",
     demoReplay: "重播演示",
     demoSeek: "拖动演示进度",
-    scenariosTitle: "使用方式",
+    scenariosTitle: "使用场景",
     scenarios: [
       { id: "ble-usb", num: "01", title: "蓝牙控制 · USB 麦克风" },
       { id: "usb-usb", num: "02", title: "USB 控制 · USB 麦克风" },

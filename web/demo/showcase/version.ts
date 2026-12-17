@@ -1,2 +1,2 @@
-export const showcaseDemoVersion = "3f2cae15ec093aa4";
-export const showcaseDemoScriptBytes = 627504;
+export const showcaseDemoVersion = "526c95e16fad728d";
+export const showcaseDemoScriptBytes = 630140;

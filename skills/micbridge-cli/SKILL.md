@@ -1,6 +1,6 @@
 ---
 name: micbridge-cli
-description: 介绍已下载的 MicBridge CLI 的用法。适用于在 macOS 或 Windows 上发现和连接 MicBridge 设备、管理播放列表和推流、写入离线音频、修改设备设置及刷写固件。
+description: 介绍已下载的 MicBridge CLI 的用法。适用于在 macOS 或 Windows 上发现和连接 MicBridge 设备、管理播放列表和推流、写入离线音频、控制 HID 麦克风及刷写固件。
 ---
 
 # MicBridge CLI 使用说明
@@ -23,13 +23,15 @@ MicBridge 将电脑上的音频送到开发板，再从开发板的原生 USB �
 | 链路 | 接线和用途 | 默认音频格式 | `DEVICE ID` |
 | --- | --- | --- | --- |
 | `usb` | 推流和录音在同一台电脑。用 USB 数据线连接开发板 | ESP32-S3 为 48 kHz 双声道，RP2040 为 16 kHz 双声道 | 完整 USB 序列号 |
-| `bt` | 电脑通过 BLE 推流。把开发板标有 USB 的 Type-C 口接到录音设备 | 16 kHz 单声道 | macOS 上是 UUID，Windows 上是蓝牙地址 |
+| `bt` | 电脑通过 BLE 推流。ESP32-S3 和 RP2040 使用板载 USB 麦克风；Classic ESP32 DevKit 通过 HFP 输出麦克风音频 | ESP32-S3 为 16 kHz 单声道；Classic ESP32 从 16 kHz 单声道开始 | macOS 上是 UUID，Windows 上是蓝牙地址 |
 
 先运行 `micbridge devices usb` 或 `micbridge devices bt`，从对应结果的 `DEVICE ID` 列取值。`micbridge devices` 扫描两种链路。
 
 - `micbridge pair usb DEVICE_ID` 验证目标并保存该链路的默认设备，之后可用 `micbridge connect usb` 连接。
 - `micbridge connect usb DEVICE_ID` 可直接连接指定设备。连接蓝牙时，把上述命令里的 `usb` 换成 `bt`。
 - 分别执行 `connect` 可同时连接多块板。推流和控制命令默认面向全部已连接设备，可用 `-s DEVICE_ID` 指定一台。修改设置和操作离线文件时，多台设备在线则必须指定一台。
+
+使用 Classic ESP32 DevKit 时，先在录音设备的蓝牙设置中配对 `BridgeMic-XXXX`，再用 CLI 连接 BLE 设备 `MicBridge-XXXX`。将流格式设为 16 kHz 单声道，并用 `micbridge stream --compress audio.wav` 推流；录音应用从 HFP 麦克风接收音频。
 
 ## 推流和控制
 
@@ -47,6 +49,10 @@ MicBridge 将电脑上的音频送到开发板，再从开发板的原生 USB �
 | `micbridge stop` | 结束当前推流并保留连接 |
 | `micbridge reconnect` / `micbridge disconnect` | 重连或释放设备连接 |
 
+## HID 麦克风控制
+
+ESP32-S3 和 StickS3 可通过 USB HID 控制通话麦克风。先用 USB 或 BLE 连接设备，再运行 `micbridge hid status` 查看主机报告的通话状态。可用 `micbridge hid status --watch --json` 持续查看状态，`micbridge hid mute` 切换静音，`micbridge hid answer` 接听来电，或 `micbridge hid reject` 拒绝来电。设备必须通过 USB 连接到支持 USB Telephony HID 的通话主机。
+
 ## 下载到设备
 
 先连接设备并停止推流。`micbridge download --compress --store-filenames a.mp3 b.wav` 将音频编码为 Opus，并在设备上保留文件名。压缩需要 PATH 中的 FFmpeg，且支持 libopus。省略 `--compress` 时写入 PCM16。
@@ -60,6 +66,7 @@ MicBridge 将电脑上的音频送到开发板，再从开发板的原生 USB �
 ## 刷固件
 
 - ESP32-S3 使用 `micbridge flash esp32s3 --port 串口节点`，要求 PATH 中有 esptool v5。手动进入下载模式后可加 `--manual-boot`。
+- Classic ESP32 DevKit 使用 `micbridge flash esp32 --port 串口节点`，要求 PATH 中有 esptool v5。
 - Maple ESP32-S31 Alef 连接开发板的 UART 口后使用 `micbridge flash esp32s31 --port 串口节点`，要求 PATH 中有 esptool v5.6+。
 - StickS3 用 USB-C 数据线连接，长按电源键直到绿色 LED 闪烁，松开后运行 `micbridge flash sticks3 --port 串口节点`，同样需要 esptool v5。
 - Pico 进入 BOOTSEL 后使用 `micbridge flash pico`，要求 PATH 中有 picotool。

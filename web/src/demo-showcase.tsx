@@ -20,7 +20,7 @@ interface ShowcaseRuntimeState {
   readonly running: boolean;
 }
 
-const DEFAULT_DURATIONS = [11.2, 11.2, 11.2, 11.5, 15.6, 11.2];
+const DEFAULT_DURATIONS = [11.2, 11.2, 11.2, 11.5, 15.6, 18.5, 11.2];
 
 function DemoProgress({ percent }: { readonly percent: number }) {
   const radius = 15;

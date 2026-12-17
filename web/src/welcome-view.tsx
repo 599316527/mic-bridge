@@ -59,7 +59,7 @@ export function WelcomeView({
         </div>
       </section>
 
-      {/* 2. 70% Left 3D Stage + 30% Right Clean 6-Scene Selector */}
+      {/* 2. 70% Left 3D Stage + 30% Right Clean Scene Selector */}
       <section className="grid gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)] lg:items-stretch">
         <GlassCard
           tint={glass.tint}

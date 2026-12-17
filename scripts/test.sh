@@ -14,7 +14,12 @@ docker run --rm --mount "type=bind,src=$project_dir,dst=/project" -w /project \
          cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined $hid_flags -Itests/hid_stubs -Imain main/telephony_hid.c main/sticks3_hid.c main/device_hid.c tests/hid_test.c -o /tmp/hid-test
          /tmp/hid-test
      done
-     cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -DESP_PLATFORM -DCONFIG_IDF_TARGET_ESP32=1 -DCONFIG_BT_HID_DEVICE_ENABLED=1 -Itests/bt_hid_stubs -Itests/hid_stubs -I"$IDF_PATH/components/bt/host/bluedroid/api/include/api" -Imain main/telephony_hid.c main/bt_hid.c tests/bt_hid_test.c -o /tmp/bt-hid-test && /tmp/bt-hid-test && /tmp/bt-hid-test identity-first && /tmp/bt-hid-test identity-failed &&
+     for target in ESP32 ESP32S31; do
+         cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -DESP_PLATFORM -DCONFIG_IDF_TARGET_$target=1 -DCONFIG_BT_HID_DEVICE_ENABLED=1 -Itests/bt_hid_stubs -Itests/hid_stubs -I"$IDF_PATH/components/bt/host/bluedroid/api/include/api" -Imain main/telephony_hid.c main/bt_hid.c tests/bt_hid_test.c -o /tmp/bt-hid-test
+         /tmp/bt-hid-test
+         /tmp/bt-hid-test identity-first
+         /tmp/bt-hid-test identity-failed
+     done
      cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -DMICBRIDGE_RP2040 -Itests/pico_stubs -Imain main/device_name.c main/stream_core.c tests/pico_settings_test.c -o /tmp/pico-settings-test && /tmp/pico-settings-test &&
      cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain main/device_pairing.c tests/device_pairing_test.c -o /tmp/device-pairing-test && /tmp/device-pairing-test &&
      cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain main/stream_core.c tests/stream_core_test.c -o /tmp/stream-core-test && /tmp/stream-core-test &&

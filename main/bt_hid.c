@@ -35,6 +35,9 @@ static bool connecting, report_busy, input_in_flight, report_mode = true;
 static esp_hidd_report_type_t report_type_in_flight;
 static StaticSemaphore_t mutex_storage;
 static SemaphoreHandle_t mutex;
+#if CONFIG_IDF_TARGET_ESP32S31
+static bool led_report_received;
+#endif
 static void (*on_registered)(void);
 static void (*on_connected)(const uint8_t *peer);
 
@@ -57,6 +60,18 @@ static bool send_input(uint8_t report)
 
 static void call_action_sent(sticks3_hid_action_t action) { (void)action; }
 static telephony_hid_t input = {.ready = input_ready, .send = send_input, .sent = call_action_sent};
+
+#if CONFIG_IDF_TARGET_ESP32S31
+bool bt_hid_read_led_report(uint8_t *value)
+{
+    if (!atomic_load(&connected)) return false;
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    const bool received = atomic_load(&connected) && report_mode && led_report_received;
+    if (received) *value = input.leds;
+    xSemaphoreGive(mutex);
+    return received;
+}
+#endif
 
 bool bt_hid_registered(void) { return atomic_load(&registered); }
 
@@ -100,6 +115,9 @@ static bool set_leds(uint8_t id, const uint8_t *data, uint16_t size)
 {
     if (id != STICKS3_HID_REPORT_ID || size != 1) return false;
     telephony_hid_set_leds(&input, data[0]);
+#if CONFIG_IDF_TARGET_ESP32S31
+    led_report_received = atomic_load(&connected);
+#endif
     return true;
 }
 
@@ -152,6 +170,9 @@ static void hid_callback(esp_hidd_cb_event_t event, esp_hidd_cb_param_t *param)
         connecting = param->open.status == ESP_HIDD_SUCCESS && param->open.conn_status == ESP_HIDD_CONN_STATE_CONNECTING;
         if (param->open.status == ESP_HIDD_SUCCESS && param->open.conn_status == ESP_HIDD_CONN_STATE_CONNECTED) {
             telephony_hid_reset(&input);
+#if CONFIG_IDF_TARGET_ESP32S31
+            led_report_received = false;
+#endif
             report_busy = false;
             report_mode = true;
             atomic_store(&connected, true);
@@ -164,6 +185,9 @@ static void hid_callback(esp_hidd_cb_event_t event, esp_hidd_cb_param_t *param)
         connecting = false;
         report_busy = false;
         telephony_hid_reset(&input);
+#if CONFIG_IDF_TARGET_ESP32S31
+        led_report_received = false;
+#endif
         ESP_LOGI(TAG, "Classic Bluetooth HID disconnected");
         break;
     case ESP_HIDD_SEND_REPORT_EVT:

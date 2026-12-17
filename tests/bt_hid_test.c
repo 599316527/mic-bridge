@@ -1,5 +1,5 @@
 #include "bt_hid.h"
-#include "device_hid.h"
+#include "device_identity.h"
 #include "esp_hidd_api.h"
 #include "esp_sdp_api.h"
 #include "freertos/semphr.h"
@@ -63,9 +63,9 @@ int main(int argc, char **argv)
     const bool identity_failed = argc == 2 && strcmp(argv[1], "identity-failed") == 0;
     assert(bt_hid_init(registered, connected) == ESP_OK);
     uint8_t status[8];
-    device_hid_status(status);
+    bt_hid_status(status);
     assert(status[0] == 1 && status[1] == 0 && status[3] == 3);
-    assert(!device_hid_control(1));
+    assert(!bt_hid_control(1));
     bt_hid_connect(peer);
     assert(connect_requests == 0);
     esp_sdp_cb_param_t sdp_param = {.init.status = ESP_SDP_SUCCESS};
@@ -107,23 +107,32 @@ int main(int argc, char **argv)
     assert(connect_requests == 2);
     open_connection();
     assert(connected_count == 1);
-    device_hid_status(status);
+    bt_hid_status(status);
     assert(status[1] == 1 && status[2] == 0);
-    assert(!device_hid_control(0) && !device_hid_control(4) && !device_hid_control(2));
+#if CONFIG_IDF_TARGET_ESP32S31
+    uint8_t led_report = 0xff;
+    assert(!bt_hid_read_led_report(&led_report));
+    emit(ESP_HIDD_SET_REPORT_EVT, (esp_hidd_cb_param_t){.set_report = {
+        .report_type = ESP_HIDD_REPORT_TYPE_OUTPUT, .report_id = 2, .len = 1, .data = &led_report}});
+    assert(!bt_hid_read_led_report(&led_report));
+    host_leds(0);
+    assert(bt_hid_read_led_report(&led_report) && led_report == 0);
+#endif
+    assert(!bt_hid_control(0) && !bt_hid_control(4) && !bt_hid_control(2));
 
-    assert(device_hid_control(1));
+    assert(bt_hid_control(1));
     assert(report_count == 1 && reports[0].type == ESP_HIDD_REPORT_TYPE_INTRDATA && reports[0].value == 2);
     complete();
     assert(report_count == 2 && reports[1].value == 0);
     complete();
     host_leds(1);
-    assert(device_hid_control(2) && reports[2].value == 1);
+    assert(bt_hid_control(2) && reports[2].value == 1);
     complete();
     assert(report_count == 3); // Hook Switch stays asserted after Answer.
     host_leds(6);
-    device_hid_status(status);
-    assert(status[2] == 6 && !device_hid_control(3));
-    assert(device_hid_control(1) && reports[3].value == 3);
+    bt_hid_status(status);
+    assert(status[2] == 6 && !bt_hid_control(3));
+    assert(bt_hid_control(1) && reports[3].value == 3);
     complete();
     assert(reports[4].value == 1);
     complete();
@@ -131,7 +140,7 @@ int main(int argc, char **argv)
     assert(reports[5].value == 0);
     complete();
     host_leds(1);
-    assert(device_hid_control(3) && reports[6].value == 4);
+    assert(bt_hid_control(3) && reports[6].value == 4);
     complete();
     assert(reports[7].value == 0);
     complete();
@@ -140,7 +149,7 @@ int main(int argc, char **argv)
     emit(ESP_HIDD_GET_REPORT_EVT, (esp_hidd_cb_param_t){.get_report = {
         .report_type = ESP_HIDD_REPORT_TYPE_INPUT, .report_id = 3}});
     assert(reports[before].type == ESP_HIDD_REPORT_TYPE_INPUT && reports[before].value == 0);
-    assert(device_hid_control(1) && report_count == before + 1);
+    assert(bt_hid_control(1) && report_count == before + 1);
     emit(ESP_HIDD_GET_REPORT_EVT, (esp_hidd_cb_param_t){.get_report = {
         .report_type = ESP_HIDD_REPORT_TYPE_INPUT, .report_id = 3}});
     assert(handshake == ESP_HID_PAR_HANDSHAKE_RSP_NOT_READY);
@@ -153,34 +162,37 @@ int main(int argc, char **argv)
     emit(ESP_HIDD_SET_REPORT_EVT, (esp_hidd_cb_param_t){.set_report = {
         .report_type = ESP_HIDD_REPORT_TYPE_OUTPUT, .report_id = 3, .len = 1, .data = &mute}});
     assert(handshake == ESP_HID_PAR_HANDSHAKE_RSP_SUCCESS);
-    device_hid_status(status);
+    bt_hid_status(status);
     assert(status[2] == 4);
     emit(ESP_HIDD_SET_REPORT_EVT, (esp_hidd_cb_param_t){.set_report = {
         .report_type = ESP_HIDD_REPORT_TYPE_OUTPUT, .report_id = 2, .len = 1, .data = &mute}});
     assert(handshake == ESP_HID_PAR_HANDSHAKE_RSP_ERR_INVALID_PARAM);
 
-    assert(device_hid_control(1));
+    assert(bt_hid_control(1));
     emit(ESP_HIDD_SEND_REPORT_EVT, (esp_hidd_cb_param_t){.send_report.status = ESP_HIDD_NO_CONNECTION});
     assert(reports[report_count - 1].value == 0); // Failed presses resynchronize without another mute pulse.
     complete();
-    assert(device_hid_control(1));
+    assert(bt_hid_control(1));
     emit(ESP_HIDD_CLOSE_EVT, (esp_hidd_cb_param_t){0});
     const unsigned disconnected_reports = report_count;
     complete();
-    device_hid_status(status);
-    assert(status[1] == 0 && status[2] == 0 && !device_hid_control(1));
+    bt_hid_status(status);
+    assert(status[1] == 0 && status[2] == 0 && !bt_hid_control(1));
     open_connection();
-    device_hid_status(status);
+    bt_hid_status(status);
     assert(status[1] == 1 && status[2] == 0 && report_count == disconnected_reports);
+#if CONFIG_IDF_TARGET_ESP32S31
+    assert(!bt_hid_read_led_report(&led_report));
+#endif
     emit(ESP_HIDD_SET_PROTOCOL_EVT, (esp_hidd_cb_param_t){.set_protocol.protocol_mode = ESP_HIDD_BOOT_MODE});
-    device_hid_status(status);
-    assert(status[1] == 0 && !device_hid_control(1));
+    bt_hid_status(status);
+    assert(status[1] == 0 && !bt_hid_control(1));
     emit(ESP_HIDD_SET_PROTOCOL_EVT, (esp_hidd_cb_param_t){.set_protocol.protocol_mode = ESP_HIDD_REPORT_MODE});
-    assert(device_hid_control(1));
+    assert(bt_hid_control(1));
     complete();
     complete();
     emit(ESP_HIDD_VC_UNPLUG_EVT, (esp_hidd_cb_param_t){0});
-    device_hid_status(status);
+    bt_hid_status(status);
     assert(status[1] == 0);
     puts("bt_hid: Device ID, registration order/lifetime, normalized callbacks, call controls, host LEDs, failure, and reconnect passed");
 }

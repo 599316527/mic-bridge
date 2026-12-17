@@ -1,11 +1,12 @@
 #include "device_hid.h"
 
-#if CONFIG_IDF_TARGET_ESP32S31 && CONFIG_BT_HID_DEVICE_ENABLED
+#if CONFIG_IDF_TARGET_ESP32S31
+#include "usb_microphone.h"
+
+#if CONFIG_BT_HID_DEVICE_ENABLED
 
 #include <stdatomic.h>
 #include <string.h>
-
-#include "usb_microphone.h"
 
 static atomic_uchar preferred_route;
 
@@ -66,4 +67,16 @@ bool device_hid_write_route(const uint8_t *value, uint16_t len)
     return true;
 }
 
+#endif
+
+bool device_hid_read_led_report(uint8_t *value)
+{
+    uint8_t status[STICKS3_HID_STATUS_SIZE];
+    const device_hid_transport_t route = device_hid_status(status);
+    if (!(status[1] & 1u)) return false;
+#if CONFIG_BT_HID_DEVICE_ENABLED
+    if (route == DEVICE_HID_BLUETOOTH) return bt_hid_read_led_report(value);
+#endif
+    return route == DEVICE_HID_USB && usb_microphone_bus_active() && sticks3_hid_read_led_report(value);
+}
 #endif

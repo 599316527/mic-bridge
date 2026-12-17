@@ -172,13 +172,13 @@ static void draw_header(s31_screen_t *screen, uint16_t *pixels, const uint8_t *f
         left += ICON_SPACING;
     }
     int right = S31_SCREEN_WIDTH - TEXT_INSET;
-    if (view->hid_ready) {
+    if (view->hid_report_received) {
         const bool muted = view->hid_leds & STICKS3_HID_LED_MUTE;
         right -= ICON_SIZE;
         draw_icon(pixels, right, top, muted ? hid_muted_icon : hid_mic_icon, muted ? COLOR_RED : COLOR_GREEN);
         right -= ICON_GAP;
     }
-    if (view->hid_leds & STICKS3_HID_LED_OFF_HOOK) {
+    if (view->hid_report_received && (view->hid_leds & STICKS3_HID_LED_OFF_HOOK)) {
         right -= ICON_SIZE;
         draw_icon(pixels, right, top, phone_icon, COLOR_GREEN);
         right -= ICON_GAP;

@@ -8,6 +8,10 @@
 
 typedef enum { DEVICE_HID_NONE, DEVICE_HID_USB, DEVICE_HID_BLUETOOTH } device_hid_transport_t;
 
+#if CONFIG_IDF_TARGET_ESP32S31
+bool device_hid_read_led_report(uint8_t *value);
+#endif
+
 #if CONFIG_IDF_TARGET_ESP32S31 && CONFIG_BT_HID_DEVICE_ENABLED
 #define DEVICE_HID_ROUTES_SIZE (STICKS3_HID_STATUS_SIZE + 2)
 void device_hid_read_routes(uint8_t value[DEVICE_HID_ROUTES_SIZE]);

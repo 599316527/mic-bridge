@@ -27,7 +27,7 @@ typedef struct {
     bool bt_mic_connected;
     bool usb_connected;
     bool ble_connected;
-    bool hid_ready;
+    bool hid_report_received;
     uint8_t hid_leds;
     char mic_name[sizeof(DEVICE_MIC_NAME_PREFIX) + DEVICE_SUFFIX_MAX];
     s31_waveform_point_t waveform[S31_SCREEN_WIDTH];

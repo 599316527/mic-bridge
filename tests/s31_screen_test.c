@@ -110,7 +110,7 @@ int main(void)
     view.ble_connected = true;
     view.bt_mic_enabled = true;
     view.usb_mic_enabled = true;
-    view.hid_ready = true;
+    view.hid_report_received = true;
     view.hid_leds = STICKS3_HID_LED_OFF_HOOK;
     s31_screen_draw(&screen, pixels, font, &view, 100);
     assert(icon_pixels(pixels, 0, CYAN) > 20);
@@ -181,14 +181,14 @@ int main(void)
     view.usb_connected = false;
     view.ble_connected = false;
     view.bt_mic_connected = false;
-    view.hid_ready = false;
+    view.hid_report_received = false;
     view.hid_leds = 0;
     s31_screen_draw(&screen, pixels, font, &view, 300);
     assert(icon_pixels(pixels, 0, GREEN) > 20 && icon_pixels(pixels, 1, GRAY) > 20);
     assert(icon_pixels(pixels, 2, BLUE) > 20);
     view.usb_mic_connected = false;
     view.bt_mic_connected = true;
-    view.hid_ready = true;
+    view.hid_report_received = true;
     view.hid_leds = STICKS3_HID_LED_OFF_HOOK | STICKS3_HID_LED_MUTE;
     s31_screen_draw(&screen, pixels, font, &view, 300);
     assert(icon_pixels(pixels, 0, GRAY) > 20 && icon_pixels(pixels, 1, BLUE) > 20);
@@ -202,6 +202,10 @@ int main(void)
     s31_screen_draw(&screen, pixels, font, &view, 300);
     assert(count_pixels(pixels, 92, 0, 108, HEADER_HEIGHT, HEADER_BG) == 16 * HEADER_HEIGHT);
     assert(count_pixels(pixels, 110, 0, 126, HEADER_HEIGHT, GREEN) > 20);
+    view.hid_report_received = false;
+    view.hid_leds = STICKS3_HID_LED_OFF_HOOK | STICKS3_HID_LED_MUTE;
+    s31_screen_draw(&screen, pixels, font, &view, 300);
+    assert(count_pixels(pixels, 92, 0, 126, HEADER_HEIGHT, HEADER_BG) == 34 * HEADER_HEIGHT);
 
     // Stream duration overlays the waveform at the bottom right.
     view.stream_active = true;

@@ -20,6 +20,17 @@ static nvs_handle_t settings;
 static atomic_bool requested_mute_absolute;
 static atomic_uchar leds;
 static atomic_uchar sent_call_action;
+#if CONFIG_IDF_TARGET_ESP32S31
+enum { LED_REPORT_RECEIVED = 0x80 };
+
+bool sticks3_hid_read_led_report(uint8_t *value)
+{
+    const uint8_t snapshot = atomic_load(&leds);
+    if (!(snapshot & LED_REPORT_RECEIVED)) return false;
+    *value = snapshot & ~LED_REPORT_RECEIVED;
+    return true;
+}
+#endif
 
 static bool input_ready(void) { return tud_hid_ready(); }
 static bool send_input(uint8_t report) { return tud_hid_report(STICKS3_HID_REPORT_ID, &report, sizeof(report)); }
@@ -81,7 +92,11 @@ void sticks3_hid_reset(void)
 
 uint8_t sticks3_hid_leds(void)
 {
+#if CONFIG_IDF_TARGET_ESP32S31
+    return atomic_load(&leds) & ~LED_REPORT_RECEIVED;
+#else
     return atomic_load(&leds);
+#endif
 }
 
 void sticks3_hid_status(uint8_t value[STICKS3_HID_STATUS_SIZE])
@@ -150,7 +165,11 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
     }
     if (report_id != STICKS3_HID_REPORT_ID || size != 1) return;
     telephony_hid_set_leds(&input, buffer[0]);
+#if CONFIG_IDF_TARGET_ESP32S31
+    atomic_store(&leds, input.leds | LED_REPORT_RECEIVED);
+#else
     atomic_store(&leds, input.leds);
+#endif
 }
 
 void tud_hid_report_complete_cb(uint8_t instance, const uint8_t *report, uint16_t size)

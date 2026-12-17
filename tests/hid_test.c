@@ -20,7 +20,13 @@ static unsigned profile_changes;
 static uint8_t mic_mode = DEVICE_MIC_MODE_USB;
 uint8_t device_mic_mode_active(void) { return mic_mode; }
 
-static bool bt_ready, usb_bus_active = true;
+static bool bt_ready, bt_report_received, usb_bus_active = true;
+bool bt_hid_read_led_report(uint8_t *value)
+{
+    if (!bt_ready || !bt_report_received) return false;
+    *value = STICKS3_HID_LED_MUTE;
+    return true;
+}
 static unsigned bt_reports;
 bool usb_microphone_bus_active(void) { return usb_bus_active; }
 void bt_hid_status(uint8_t value[STICKS3_HID_STATUS_SIZE])
@@ -100,6 +106,12 @@ int main(void)
     const uint8_t wrong_id[] = {2, 7};
     tud_hid_set_report_cb(0, 0, HID_REPORT_TYPE_OUTPUT, wrong_id, 2);
     assert(sticks3_hid_leds() == 0);
+#if CONFIG_IDF_TARGET_ESP32S31
+    uint8_t led_report = 0xff;
+    assert(!device_hid_read_led_report(&led_report));
+    host_leds(0);
+    assert(device_hid_read_led_report(&led_report) && led_report == 0);
+#endif
     const uint8_t ring[] = {3, STICKS3_HID_LED_RING};
     tud_hid_set_report_cb(0, 0, HID_REPORT_TYPE_OUTPUT, ring, 2);
     assert(sticks3_hid_leds() == STICKS3_HID_LED_RING);
@@ -170,6 +182,7 @@ int main(void)
     sticks3_hid_status(status);
     assert(!(status[1] & 1));
     assert(!sticks3_hid_control(STICKS3_HID_TOGGLE_MUTE));
+    assert(!device_hid_read_led_report(&led_report));
     mic_mode = DEVICE_MIC_MODE_USB | DEVICE_MIC_MODE_BT;
     sticks3_hid_status(status);
     assert(status[1] & 1);
@@ -186,6 +199,7 @@ int main(void)
     reset();
     host_leds(STICKS3_HID_LED_RING);
     bt_ready = true;
+    assert(!device_hid_read_led_report(&led_report));
     device_hid_status(status);
     // Two connected call hosts require a selection before accepting an action.
     assert(!(status[1] & 1) && status[2] == 0);
@@ -199,6 +213,7 @@ int main(void)
     assert(routes[0] == (DEVICE_HID_USB | DEVICE_HID_BLUETOOTH) && routes[1] == DEVICE_HID_NONE);
     assert(device_hid_write_route(usb_answer, 1));
     assert(device_hid_status(status) == DEVICE_HID_USB && status[2] == STICKS3_HID_LED_RING);
+    assert(device_hid_read_led_report(&led_report) && led_report == STICKS3_HID_LED_RING);
     assert(!device_hid_write_route(bt_mute, sizeof(bt_mute)));
     assert(device_hid_write_route(usb_answer, sizeof(usb_answer)));
     assert(report_count == 1 && reports[0] == 1 && bt_reports == 0);
@@ -206,6 +221,9 @@ int main(void)
 
     assert(device_hid_write_route(bt_mute, 1));
     assert(device_hid_status(status) == DEVICE_HID_BLUETOOTH && status[2] == STICKS3_HID_LED_MUTE);
+    assert(!device_hid_read_led_report(&led_report));
+    bt_report_received = true;
+    assert(device_hid_read_led_report(&led_report) && led_report == STICKS3_HID_LED_MUTE);
     assert(!device_hid_write_route(usb_answer, sizeof(usb_answer)));
     assert(device_hid_write_route(bt_mute, sizeof(bt_mute)));
     assert(report_count == 1 && bt_reports == 1);
@@ -226,6 +244,7 @@ int main(void)
     bt_ready = false;
     usb_bus_active = false;
     assert(device_hid_status(status) == DEVICE_HID_NONE);
+    assert(!device_hid_read_led_report(&led_report));
     assert(!(status[1] & 1));
     assert(!device_hid_control(STICKS3_HID_TOGGLE_MUTE));
 #endif

@@ -211,10 +211,7 @@ static void display_task(void *arg)
         const bool usb_bus_active = usb_microphone_bus_active();
         view.usb_connected &= usb_bus_active;
         view.usb_mic_connected = usb_bus_active && tud_audio_mounted();
-        uint8_t hid[STICKS3_HID_STATUS_SIZE];
-        const device_hid_transport_t hid_transport = device_hid_status(hid);
-        view.hid_ready = (hid_transport == DEVICE_HID_BLUETOOTH || usb_bus_active) && (hid[1] & 1u) != 0;
-        view.hid_leds = view.hid_ready ? hid[2] : 0;
+        view.hid_report_received = device_hid_read_led_report(&view.hid_leds);
         s31_screen_draw(&screen, pixels, s31_font, &view, (uint32_t)(esp_timer_get_time() / 1000));
         flush_frame(io, done, pixels, dma);
         vTaskDelay(pdMS_TO_TICKS(LCD_FRAME_MS));

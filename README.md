@@ -51,8 +51,8 @@ or resume streaming the current track. The RGB LED turns white for one second.
 - ESP32-S31-WROOM-3 module with 16 MB Quad SPI Flash and 16 MB Octal SPI PSRAM.
 - UART0 console at 115200 baud and CH343P automatic download circuit on the **UART** Type-C port.
 - USB 2.0 High-Speed OTG on the **HOST** Type-C port exposing `BridgeMic-XXXX` (and `BridgeIn-XXXX` in speaker mode) plus the WebUSB control interface.
-- Dual-mode Bluedroid stack supporting configurable microphone outputs in device settings: **USB microphone** (default, with BLE control), **Bluetooth microphone** (Classic Bluetooth HFP hands-free microphone; disables BLE control), or both simultaneously.
-- Status RGB LED on GPIO60 (green when USB microphone is active, blue when Bluetooth microphone is active, cyan when both are enabled) and **BOOT** button on GPIO61 (tap to start/pause streaming or offline audio; hold 1 second to toggle USB speaker loopback mode when USB microphone is enabled).
+- Dual-mode Bluedroid stack supports USB and BLE control with **USB microphone** (default), **Bluetooth microphone** (Classic Bluetooth HFP), or both outputs enabled.
+- The GPIO60 RGB LED breathes green during streaming and offline playback and stays dim green at other times. Tap **BOOT** on GPIO61 to start or pause playback. Hold it for 1 second to toggle USB speaker loopback when the USB microphone is enabled.
 
 ### Classic ESP32 DevKit
 
@@ -120,10 +120,12 @@ HFP connect to the same host.
 
 Use the streaming page's **HID control** panel or the CLI to send Mute, Answer,
 and Reject. Classic ESP32 accepts controls over BLE, RP2040/Pico over USB, and
-ESP32-S3/StickS3 over USB or BLE. ESP32-S31 accepts controls over USB in Bluetooth
-microphone mode, and over USB or BLE in USB microphone mode. Its HID controls
-select Bluetooth whenever Bluetooth microphone mode is enabled, including when
-both microphone outputs are enabled. No screen or physical call buttons are required.
+ESP32-S3, StickS3 and ESP32-S31 over USB or BLE. The selector beneath the
+**HID control** title lists each device and its HID links. ESP32-S31 has separate
+**USB HID** and **Bluetooth HID** entries. The panel defaults to the first
+available entry and sends call controls to the selected device and link.
+If a selected link disconnects, the panel uses the other available link on that
+device. The ESP32-S31 display follows its active HID link.
 
 The panel below Streaming Targets shows a flat conference speakerphone with a
 perforated grille, a triangular control panel, and three clickable buttons.
@@ -163,6 +165,13 @@ then little-endian board VID and PID. Writing one byte (`1` Mute, `2` Answer, `3
 Reject) queues the HID action. USB and Bluetooth keep separate report state;
 disconnecting either connection clears its host LEDs and pending actions.
 
+ESP32-S31 additionally exposes USB request `0x51` and BLE characteristic
+`83b90014-0c40-4b33-ae46-8a7b612bed12`. The read starts with a ready-link mask
+(USB `1`, Bluetooth `2`) and the active link (`0`, `1`, or `2`), followed by
+the eight-byte HID status. A one-byte write selects a connected link. A two-byte
+write contains the target link and action. If the target
+is no longer active, the command fails.
+
 ## Offline playback
 
 Open the **Offline** tab and connect your device. Choose playlist files or add
@@ -175,9 +184,9 @@ If only part of the last file fits, MicBridge saves that part.
 Replacing stored audio requires firmware v0.2.13 or newer.
 
 After disconnecting the web app or CLI, leave the board's USB data port plugged
-into the recording device. Press the front button on StickS3, **BOOT** on
-YD-ESP32-S3, or **BOOTSEL** on Pico to start or pause the saved audio. The
-device loops through saved tracks and starts
+into the recording device. Press **KEY1** on StickS3, **BOOT** on YD-ESP32-S3 or
+Maple ESP32-S31 Alef, or **BOOTSEL** on Pico to start or pause the saved audio.
+Double-click the same button to skip to the next track. The device loops through saved tracks and starts
 paused from the beginning after a restart. Each track uses the format selected
 when it was written. Switching between tracks with different formats causes the
 USB microphone to reconnect.
@@ -350,12 +359,11 @@ then release **BOOT**.
 
 Offline audio on Maple ESP32-S31 Alef is stored on the onboard MicroSD card
 (FAT32, under `/MICBRG/`, up to 64 MiB). The onboard SPI LCD connector drives a
-128×128 ST7735 screen showing the Bluetooth microphone name, Bluetooth
-connection state, active sample rate / channel count / codec, and real-time
-audio waveform. The status LED composes the playback channel (green breathing
-whenever streaming, yellow breathing during offline playback) and Classic
-Bluetooth microphone channel (blue blinking while unconnected, solid blue when
-connected and idle, blue breathing while capturing audio).
+128×128 ST7735 screen showing USB and BLE control connections, USB and Bluetooth
+microphone connections, and Telephony HID status. Enabled microphone icons are gray
+until their hosts connect. The Bluetooth microphone name appears while it is
+waiting to connect. The screen also shows the audio format, waveform and loaded
+stream duration, or the offline filename, elapsed time and playback progress.
 
 ## Build and flash M5Stack StickS3
 
@@ -379,9 +387,9 @@ Offline playback shows the file name, audio format, elapsed and total time,
 and a progress bar. Long file names scroll left, with a three-second pause at
 the start of each loop.
 
-On the main screen, tap the side button (**KEY2**) once to toggle microphone
-mute over USB HID, tap it twice for the next track, or hold it for 600 ms to
-open the menu. In the menu, a single side-button press moves the selection, a
+On the main screen, double-click **KEY1** for the next track. Tap the side
+button (**KEY2**) once to toggle microphone mute over USB HID, or hold it for
+600 ms to open the menu. In the menu, a single side-button press moves the selection, a
 long press goes back, and **KEY1** confirms. The menu keeps playback running. Use
 **扬声器同步输出** to monitor the microphone feed through the built-in speaker,
 and **扬声器音量** to set its volume. **麦克风输出音量** sets the USB microphone

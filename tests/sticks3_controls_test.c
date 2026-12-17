@@ -9,14 +9,20 @@ static unsigned side(sticks3_buttons_t *buttons, bool pressed, uint32_t now)
     return sticks3_buttons_update(buttons, false, pressed, false, STICKS3_BUTTONS_HOME, now + 20);
 }
 
+static unsigned primary(sticks3_buttons_t *buttons, bool pressed, uint32_t now)
+{
+    assert(!sticks3_buttons_update(buttons, pressed, false, false, STICKS3_BUTTONS_HOME, now));
+    return sticks3_buttons_update(buttons, pressed, false, false, STICKS3_BUTTONS_HOME, now + 20);
+}
+
 int main(void)
 {
     sticks3_buttons_t buttons;
     sticks3_buttons_init(&buttons, false, false);
     assert(!side(&buttons, true, 20));
-    assert(!side(&buttons, false, 80));
+    assert(side(&buttons, false, 80) == STICKS3_SIDE_SINGLE);
     assert(!side(&buttons, true, 120));
-    assert(side(&buttons, false, 180) == STICKS3_SIDE_DOUBLE);
+    assert(side(&buttons, false, 180) == STICKS3_SIDE_SINGLE);
     assert(!side(&buttons, true, 220));
     assert(!sticks3_buttons_update(&buttons, false, true, false, STICKS3_BUTTONS_HOME, 839));
     assert(sticks3_buttons_update(&buttons, false, true, false, STICKS3_BUTTONS_HOME, 840) == STICKS3_SIDE_LONG);
@@ -24,17 +30,17 @@ int main(void)
     assert(!side(&buttons, false, 920));
     assert(!side(&buttons, true, 1000));
     assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 1598));
-    assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 1599));
-    assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 1878));
-    assert(sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 1879) == STICKS3_SIDE_SINGLE);
-    assert(!sticks3_buttons_update(&buttons, true, false, false, STICKS3_BUTTONS_HOME, 2000));
-    assert(!sticks3_buttons_update(&buttons, true, false, false, STICKS3_BUTTONS_HOME, 2020));
-    assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 2060));
-    assert(sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 2080) == STICKS3_PRIMARY);
+    assert(sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 1599) == STICKS3_SIDE_SINGLE);
+    assert(!primary(&buttons, true, 1720));
+    assert(!primary(&buttons, false, 1780));
+    assert(!primary(&buttons, true, 1820));
+    assert(primary(&buttons, false, 1880) == STICKS3_PRIMARY_DOUBLE);
+    assert(!primary(&buttons, true, 2000));
+    assert(!primary(&buttons, false, 2060));
 
     // Ringing cancels a pending normal click and each ring selection click is immediate.
     assert(!side(&buttons, true, 2120));
-    assert(!side(&buttons, false, 2180));
+    assert(side(&buttons, false, 2180) == STICKS3_SIDE_SINGLE);
     for (uint32_t now = 2240; now <= 2320; now += 80) {
         assert(!sticks3_buttons_update(&buttons, false, true, false, STICKS3_BUTTONS_RING, now));
         assert(!sticks3_buttons_update(&buttons, false, true, false, STICKS3_BUTTONS_RING, now + 20));
@@ -76,8 +82,20 @@ int main(void)
     assert(!sticks3_buttons_update(&buttons, true, false, false, STICKS3_BUTTONS_HOME, 60100));
     assert(!sticks3_buttons_update(&buttons, true, false, false, STICKS3_BUTTONS_HOME, 60120));
     assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 60160));
-    const unsigned action = sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 60180);
-    assert(sticks3_screen_idle_update(&woken, STICKS3_SCREEN_1_MINUTE, action, 60180) == STICKS3_PRIMARY);
+    assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 60180));
+    assert(!sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 60459));
+    const unsigned action = sticks3_buttons_update(&buttons, false, false, false, STICKS3_BUTTONS_HOME, 60460);
+    assert(sticks3_screen_idle_update(&woken, STICKS3_SCREEN_1_MINUTE, action, 60460) == STICKS3_PRIMARY);
+
+    // BOOT uses the same click timing, with immediate single clicks outside offline playback.
+    playback_click_t click = {0};
+    assert(playback_click_update(&click, true, false, 100) == PLAYBACK_CLICK_SINGLE);
+    assert(playback_click_update(&click, true, true, UINT32_MAX - 40) == PLAYBACK_CLICK_NONE);
+    assert(playback_click_update(&click, true, true, 99) == PLAYBACK_CLICK_DOUBLE);
+    assert(playback_click_update(&click, false, true, 500) == PLAYBACK_CLICK_NONE);
+    assert(playback_click_update(&click, true, true, 600) == PLAYBACK_CLICK_NONE);
+    assert(playback_click_update(&click, false, false, 700) == PLAYBACK_CLICK_NONE);
+    assert(playback_click_update(&click, false, true, 900) == PLAYBACK_CLICK_NONE);
 
     const uint32_t timeouts[] = {60000, 120000, 300000};
     for (unsigned setting = 0; setting < STICKS3_SCREEN_NEVER; setting++) {
@@ -97,6 +115,9 @@ int main(void)
     assert(sticks3_screen_idle_update(&idle, STICKS3_SCREEN_1_MINUTE, 0, 30000) == 0 && idle.off);
     assert(sticks3_screen_idle_update(&idle, STICKS3_SCREEN_1_MINUTE, STICKS3_PRIMARY | STICKS3_SIDE_SINGLE,
                                     30020) == 0 && !idle.off);
+    idle.off = true;
+    assert(sticks3_screen_idle_update(&idle, STICKS3_SCREEN_1_MINUTE, STICKS3_PRIMARY_DOUBLE,
+                                    30060) == 0 && !idle.off);
     idle.off = true;
     assert(sticks3_screen_idle_update(&idle, STICKS3_SCREEN_1_MINUTE, STICKS3_SIDE_SINGLE, 30100) ==
            STICKS3_SIDE_SINGLE && !idle.off);

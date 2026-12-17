@@ -9,3 +9,10 @@ To regenerate the font, download [unifont-16.0.04.hex.gz](https://unifoundry.com
 ```sh
 python3 scripts/pack-sticks3-font.py unifont-16.0.04.hex.gz main/fonts/sticks3-font.bin
 ```
+
+`s31-font.bin` uses the same glyphs and packed format. It contains printable ASCII,
+GB2312 level-one Han characters, and the symbols in GB2312 zones 1 and 3.
+
+```sh
+python3 scripts/pack-sticks3-font.py --s31 main/fonts/sticks3-font.bin main/fonts/s31-font.bin
+```

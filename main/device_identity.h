@@ -6,6 +6,7 @@
 
 #define DEVICE_SERIAL_LENGTH 12
 #define DEVICE_SUFFIX_MAX 16
+#define DEVICE_MIC_NAME_PREFIX "BridgeMic-"
 #define DEVICE_NAME_INFO_MAX (DEVICE_SERIAL_LENGTH + DEVICE_SUFFIX_MAX)
 #define DEVICE_MIC_MODE_USB 0x01u
 #define DEVICE_MIC_MODE_BT  0x02u
@@ -14,7 +15,7 @@
 typedef struct {
     char serial[DEVICE_SERIAL_LENGTH + 1];
     char bluetooth_name[sizeof("MicBridge-") + DEVICE_SUFFIX_MAX];
-    char microphone_name[sizeof("BridgeMic-") + DEVICE_SUFFIX_MAX];
+    char microphone_name[sizeof(DEVICE_MIC_NAME_PREFIX) + DEVICE_SUFFIX_MAX];
 #ifdef ESP_PLATFORM
     char speaker_name[sizeof("BridgeIn-") + DEVICE_SUFFIX_MAX];
 #endif

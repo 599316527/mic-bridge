@@ -21,6 +21,9 @@ bool audio_stream_source_ready(audio_source_t source);
 
 esp_err_t usb_microphone_init(void);
 bool usb_speaker_audio_active(void);
+#if CONFIG_IDF_TARGET_ESP32S31
+bool usb_microphone_bus_active(void);
+#endif
 #endif
 #endif
 

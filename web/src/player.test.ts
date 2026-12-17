@@ -190,7 +190,7 @@ test("toggleStreamDevice selects and deselects streaming target devices without 
 
 const { createElement } = await import("react");
 const { renderToStaticMarkup } = await import("react-dom/server");
-const { HidPanel } = await import("./hid-panel");
+const { HidPanel, hidTargets } = await import("./hid-panel");
 const { StreamView } = await import("./stream-view");
 const { messages } = await import("./i18n");
 const hidDevice: deviceModule.Device = {
@@ -205,7 +205,7 @@ test.each([
   { label: "no HID support", devices: [{ ...hidDevice, supportsHid: false }] },
   { label: "disconnected HID device", devices: [{ ...hidDevice, state: "offline" as const }] },
 ])("HID panel stays hidden with $label", ({ devices }) => {
-  const markup = renderToStaticMarkup(createElement(HidPanel, { devices, selectedIds: [] }));
+  const markup = renderToStaticMarkup(createElement(HidPanel, { devices }));
   expect(markup).not.toContain(messages.hid.connect);
   expect(markup).not.toContain(messages.hid.rotate);
   expect(markup).toBe("");
@@ -213,11 +213,43 @@ test.each([
 });
 
 test("HID panel renders before the first host status is read", () => {
-  const markup = renderToStaticMarkup(createElement(HidPanel, { devices: [hidDevice], selectedIds: [hidDevice.id] }));
+  const markup = renderToStaticMarkup(createElement(HidPanel, { devices: [hidDevice] }));
   expect(markup).toContain(messages.hid.model);
   expect(markup).not.toContain(messages.hid.waiting);
   expect(markup).not.toContain('role="status"');
   expect(markup).not.toContain("<button");
+});
+
+const dualHidDevice = { ...hidDevice, hidTransports: ["usb", "bluetooth"] as const };
+const secondHidDevice = { ...hidDevice, id: "usb:second", name: "MicBridge-Second", hidTransports: ["usb"] as const };
+
+test("HID lists device and link in one select beneath the title and defaults to the first option", () => {
+  const markup = renderToStaticMarkup(createElement(HidPanel, { devices: [dualHidDevice, secondHidDevice] }));
+  expect(markup.match(/<select\b/g)).toHaveLength(1);
+  expect(markup.indexOf("</h2>")).toBeLessThan(markup.indexOf("<select"));
+  expect(markup).toContain(`value="${dualHidDevice.id}/usb" selected="">${dualHidDevice.name} · ${messages.hid.usbLink}</option>`);
+  expect(markup).toContain(`${dualHidDevice.name} · ${messages.hid.bluetoothLink}</option>`);
+  expect(markup).toContain(`${secondHidDevice.name} · ${messages.hid.usbLink}</option>`);
+});
+
+test("HID defaults to the first ready link and keeps an explicit choice on its device", () => {
+  const devices = [dualHidDevice, secondHidDevice];
+  const status = {
+    ready: true, absoluteMute: false, ring: false, offHook: false, mute: false,
+    leds: 0, reportId: 3, vid: 0x303a, pid: 0x4001,
+  };
+  const bluetooth = `${dualHidDevice.id}/bluetooth`;
+  const usb = `${dualHidDevice.id}/usb`;
+  const observed = new Map([
+    [dualHidDevice.id, { status: { ...status, routes: { usb: false, bluetooth: true, active: "bluetooth" as const } } }],
+    [secondHidDevice.id, { status }],
+  ]);
+  expect(hidTargets(devices, observed, "").target?.key).toBe(bluetooth);
+  expect(hidTargets(devices, observed, usb).target?.key).toBe(bluetooth);
+  expect(hidTargets(devices, observed, `${secondHidDevice.id}/usb`).target?.device.id).toBe(secondHidDevice.id);
+  observed.set(dualHidDevice.id, { status: { ...status, routes: { usb: true, bluetooth: true, active: "bluetooth" } } });
+  expect(hidTargets(devices, observed, "").target?.key).toBe(usb);
+  expect(hidTargets(devices, observed, bluetooth).target?.key).toBe(bluetooth);
 });
 
 test("stream page hides HID controls with no connected device", () => {
@@ -235,10 +267,11 @@ test("stream page hides HID controls with no connected device", () => {
 
 test("stream page shows HID below targets when a capable device is connected", () => {
   const markup = renderToStaticMarkup(createElement(StreamView, {
-    state: { ...player.snapshot(), devices: [hidDevice], streamDeviceIds: [hidDevice.id], tracks: [] },
+    state: { ...player.snapshot(), devices: [dualHidDevice, secondHidDevice], streamDeviceIds: [secondHidDevice.id], tracks: [] },
     versions: null, onAddFiles: () => {}, onConnect: () => {},
   }));
   const sidebar = markup.slice(markup.indexOf("<aside"), markup.indexOf("</aside>"));
   expect(sidebar).toContain(messages.hid.title);
   expect(sidebar.indexOf(messages.streamView.targetDevices)).toBeLessThan(sidebar.indexOf(messages.hid.title));
+  expect(sidebar).toContain(`value="${dualHidDevice.id}/usb" selected=""`);
 });

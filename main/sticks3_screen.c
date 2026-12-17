@@ -1,4 +1,5 @@
 #include "sticks3_screen.h"
+#include "bitmap_font.h"
 #include "sticks3_hid.h"
 
 #include <inttypes.h>
@@ -16,60 +17,15 @@ enum { TEXT = 0xffff, SECONDARY = 0xb5b6, WAVE = 0x3ef7, PROGRESS = 0x563f,
        PROGRESS_TRACK = 0x2986, SELECTION = 0xff40, PANEL = 0x0841, MENU_HIGHLIGHT = 0x2124,
        MENU_ON = 0x5eeb, MENU_OFF = 0xf986 };
 
-static uint16_t little16(const uint8_t *bytes)
-{
-    return bytes[0] | ((uint16_t)bytes[1] << 8);
-}
-
-static const uint8_t *find_glyph(const uint8_t *table, unsigned entries, unsigned stride, uint32_t codepoint)
-{
-    unsigned first = 0;
-    while (first < entries) {
-        const unsigned middle = first + (entries - first) / 2;
-        const uint8_t *entry = table + middle * stride;
-        const uint16_t code = little16(entry);
-        if (code == codepoint) return entry + 2;
-        if (code < codepoint) first = middle + 1;
-        else entries = middle;
-    }
-    return NULL;
-}
-
-static uint32_t next_codepoint(const char **text)
-{
-    const uint8_t *bytes = (const uint8_t *)*text;
-    const uint8_t first = *bytes++;
-    *text = (const char *)bytes;
-    if (first < 0x80) return first;
-    if (first < 0xc2 || first >= 0xf5) return '?';
-    const unsigned count = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
-    uint32_t codepoint = first & (0x7f >> (count + 1));
-    for (unsigned i = 0; i < count; i++) {
-        if ((bytes[i] & 0xc0) != 0x80) return '?';
-        codepoint = (codepoint << 6) | (bytes[i] & 0x3f);
-    }
-    *text += count;
-    return codepoint;
-}
-
 static unsigned clipped_text(uint16_t *pixels, const uint8_t *font, const char *text,
                              int x, int y, unsigned scale, uint16_t color, int left, int right)
 {
-    const unsigned narrow_count = little16(font);
-    const unsigned wide_count = little16(font + 2);
-    const uint8_t *narrow = font + 4;
-    const uint8_t *wide = narrow + narrow_count * (2 + FONT_HEIGHT);
     const int start = x;
     while (*text) {
-        const uint32_t code = next_codepoint(&text);
-        const uint8_t *glyph = find_glyph(narrow, narrow_count, 2 + FONT_HEIGHT, code);
-        unsigned width = 8;
-        if (!glyph) {
-            glyph = find_glyph(wide, wide_count, 2 + 2 * FONT_HEIGHT, code);
-            if (glyph) width = 16;
-            else glyph = find_glyph(narrow, narrow_count, 2 + FONT_HEIGHT, '?');
-        }
         if (pixels && x >= right) break;
+        const uint32_t code = bitmap_font_next_codepoint(&text);
+        unsigned width;
+        const uint8_t *glyph = bitmap_font_glyph(font, code, &width);
         if (pixels && x + (int)(width * scale) > left) {
             for (int row = 0; row < FONT_HEIGHT; row++) {
                 for (unsigned col = 0; col < width; col++) {
@@ -571,7 +527,7 @@ void sticks3_screen_overlay(uint16_t *pixels, const uint8_t *font, const sticks3
     }
     case STICKS3_MENU_HELP: {
         const char *const pages[][4] = {
-            {"帮助 1/2", "主键  播放或暂停", "侧键双击  下一首", "侧键长按  打开菜单"},
+            {"帮助 1/2", "主键  播放或暂停", "主键双击  下一首", "侧键长按  打开菜单"},
             {"帮助 2/2", "侧键单按  移动选中", "侧键长按  返回", "主键  确认或切换"},
         };
         for (unsigned i = 0; i < 4; i++) {

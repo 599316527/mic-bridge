@@ -16,6 +16,7 @@
 #include "ble_audio.h"
 #include "device_identity.h"
 #include "nvs_flash.h"
+#include "playback_click.h"
 #include "usb_microphone.h"
 #if !CONFIG_IDF_TARGET_ESP32
 #include "tusb.h"
@@ -47,13 +48,24 @@ static const bool sticks3 = false;
 static atomic_bool restart_requested;
 
 enum { LED_DIM = 4, LED_BRIGHT = 8, BOOT_HOLD_MS = 1000 };
-typedef enum { LED_OFF, LED_CONNECTED, LED_STREAMING, LED_LINK_LOST,
-               LED_SPEAKER, LED_SPEAKER_AUDIO, LED_OFFLINE_PLAYING } led_mode_t;
 
 void audio_protocol_request_restart(void)
 {
     atomic_store(&restart_requested, true);
 }
+
+static uint32_t breathing_level(uint32_t elapsed_ms)
+{
+    const uint32_t phase = elapsed_ms % 3500;
+    if (phase >= 3000) return 0;
+    if (phase >= 1000 && phase < 2000) return LED_BRIGHT;
+    const uint32_t fade = phase < 1000 ? phase : 3000 - phase;
+    return 1 + (LED_BRIGHT - 1) * fade / 1000;
+}
+
+#if !CONFIG_IDF_TARGET_ESP32S31
+typedef enum { LED_OFF, LED_CONNECTED, LED_STREAMING, LED_LINK_LOST,
+               LED_SPEAKER, LED_SPEAKER_AUDIO, LED_OFFLINE_PLAYING } led_mode_t;
 
 static led_mode_t status_led_mode(const audio_indicator_status_t *status)
 {
@@ -74,21 +86,10 @@ static uint32_t purple(uint32_t brightness)
     return ((brightness / 2) << 16) | brightness;
 }
 
-static uint32_t breathing_level(uint32_t elapsed_ms)
+static uint32_t mic_led_color(led_mode_t mode, uint32_t elapsed_ms)
 {
-    const uint32_t phase = elapsed_ms % 3500;
-    if (phase >= 3000) return 0;
-    if (phase >= 1000 && phase < 2000) return LED_BRIGHT;
-    const uint32_t fade = phase < 1000 ? phase : 3000 - phase;
-    return 1 + (LED_BRIGHT - 1) * fade / 1000;
-}
-
-static uint32_t mic_led_color(led_mode_t mode, uint32_t elapsed_ms, uint32_t now_ms)
-{
-    (void)now_ms;
     uint32_t red = 0;
     uint32_t green = 0;
-    uint32_t blue = 0;
 
     if (mode == LED_OFFLINE_PLAYING) {
         red = green = breathing_level(elapsed_ms);
@@ -98,30 +99,17 @@ static uint32_t mic_led_color(led_mode_t mode, uint32_t elapsed_ms, uint32_t now
         green = LED_DIM;
     }
 
-    if (device_bt_mic_enabled()) {
-#if CONFIG_IDF_TARGET_ESP32S31
-        if (!bt_mic_is_connected()) {
-            blue = (now_ms % 500 < 250) ? LED_BRIGHT : 0;
-        } else if (bt_mic_audio_active()) {
-            const bool breathing = mode == LED_STREAMING || mode == LED_OFFLINE_PLAYING;
-            blue = breathing_level(breathing ? elapsed_ms : now_ms);
-        } else {
-            blue = LED_DIM;
-        }
-#endif
-    }
-
-    return (red << 16) | (green << 8) | blue;
+    return (red << 16) | (green << 8);
 }
 
-static uint32_t status_led_color(led_mode_t mode, uint32_t elapsed_ms, uint32_t now_ms)
+static uint32_t status_led_color(led_mode_t mode, uint32_t elapsed_ms)
 {
     switch (mode) {
     case LED_OFF:
     case LED_CONNECTED:
     case LED_STREAMING:
     case LED_OFFLINE_PLAYING:
-        return mic_led_color(mode, elapsed_ms, now_ms);
+        return mic_led_color(mode, elapsed_ms);
     case LED_SPEAKER: return purple(LED_DIM);
     case LED_SPEAKER_AUDIO: return purple(breathing_level(elapsed_ms));
     case LED_LINK_LOST: {
@@ -134,6 +122,7 @@ static uint32_t status_led_color(led_mode_t mode, uint32_t elapsed_ms, uint32_t 
     }
     return 0;
 }
+#endif
 
 void app_main(void)
 {
@@ -154,10 +143,9 @@ void app_main(void)
              flash_bytes / (1024 * 1024), esp_psram_get_size() / (1024 * 1024));
 #endif
 #if CONFIG_IDF_TARGET_ESP32S31
-    ESP_LOGI(TAG, "Mic mode: USB=%s | Classic BT=%s | BLE control=%s",
+    ESP_LOGI(TAG, "Mic mode: USB=%s | Classic BT=%s | BLE control=on",
              device_usb_mic_enabled() ? "on" : "off",
-             device_bt_mic_enabled() ? "on" : "off",
-             device_bt_mic_enabled() ? "off" : "on");
+             device_bt_mic_enabled() ? "on" : "off");
 #endif
 
     led_strip_handle_t strip = NULL;
@@ -172,7 +160,12 @@ void app_main(void)
             .resolution_hz = 10 * 1000 * 1000,
         };
         ESP_ERROR_CHECK(led_strip_new_rmt_device(&strip_config, &rmt_config, &strip));
+#if CONFIG_IDF_TARGET_ESP32S31
+        ESP_ERROR_CHECK(led_strip_set_pixel(strip, 0, 0, LED_DIM, 0));
+        ESP_ERROR_CHECK(led_strip_refresh(strip));
+#else
         ESP_ERROR_CHECK(led_strip_clear(strip));
+#endif
     }
 
     const gpio_config_t button_config = {
@@ -198,14 +191,21 @@ void app_main(void)
     ESP_LOGI(TAG, "USB microphone ready: 16 kHz via Bluetooth or 48 kHz via USB; PSRAM buffer: 4 MB");
 #endif
     stream_state_t previous = STREAM_IDLE;
-    uint32_t previous_color = 0;
     bool button_sample = gpio_get_level(playback_button) == 0;
     bool button_pressed = button_sample;
     int64_t pressed_at = -1;
+    playback_click_t playback_click = {0};
+#if CONFIG_IDF_TARGET_ESP32S31
+    uint32_t previous_color = LED_DIM << 8;
+    bool led_playing = false;
+    int64_t led_playing_since = 0;
+#else
+    uint32_t previous_color = 0;
     int64_t show_white_until = 0;
     int64_t speaker_flash_at = -900;
     int64_t mode_started_at = 0;
     led_mode_t mode = LED_OFF;
+#endif
 
     while (1) {
         if (atomic_load(&restart_requested)) {
@@ -235,30 +235,46 @@ void app_main(void)
         button_sample = pressed;
         if (!sticks3 && device_usb_mic_enabled() && pressed && pressed_at >= 0 && now - pressed_at >= BOOT_HOLD_MS) {
             pressed_at = -1;
-            show_white_until = 0;
             const bool speaker = audio_stream_toggle_speaker() == AUDIO_SOURCE_SPEAKER;
+#if !CONFIG_IDF_TARGET_ESP32S31
+            show_white_until = 0;
             if (speaker) speaker_flash_at = now;
+#endif
             ESP_LOGI(TAG, "Input mode: %s", speaker ? "USB speaker" : "Bluetooth/USB stream");
         }
 
         const audio_indicator_status_t status = audio_stream_indicator_status();
         const stream_core_t state = status.stream;
-        if (!sticks3 && playback_press && status.connected) {
+        const playback_click_event_t click = sticks3 ? PLAYBACK_CLICK_NONE :
+            playback_click_update(&playback_click, playback_press, status.source == AUDIO_SOURCE_OFFLINE, (uint32_t)now);
+        if (click == PLAYBACK_CLICK_DOUBLE) {
+            audio_stream_next_offline_track();
+        } else if (click == PLAYBACK_CLICK_SINGLE && status.connected) {
             audio_protocol_request_stream(status.source);
+#if !CONFIG_IDF_TARGET_ESP32S31
             show_white_until = now + 1000;
-        } else if (!sticks3 && playback_press) {
+#endif
+        } else if (click == PLAYBACK_CLICK_SINGLE) {
             audio_stream_toggle_offline();
         }
+#if CONFIG_IDF_TARGET_ESP32S31
+        const bool playing = status.offline_playing ||
+            ((status.source == AUDIO_SOURCE_USB || status.source == AUDIO_SOURCE_BLE) && state.state == STREAM_PLAYING);
+        if (playing && !led_playing) led_playing_since = now;
+        led_playing = playing;
+        const uint32_t color = (playing ? breathing_level(now - led_playing_since) : LED_DIM) << 8;
+#else
         const led_mode_t next_mode = status_led_mode(&status);
         if (mode != next_mode) {
             mode = next_mode;
             mode_started_at = now;
         }
-        uint32_t color = status_led_color(mode, now - mode_started_at, (uint32_t)now);
+        uint32_t color = status_led_color(mode, now - mode_started_at);
         if (status.source == AUDIO_SOURCE_SPEAKER && now - speaker_flash_at < 900) {
             color = (now - speaker_flash_at) % 300 < 150 ? purple(LED_BRIGHT) : 0;
         }
         if (now < show_white_until && mode != LED_OFFLINE_PLAYING) color = 0x010101 * LED_BRIGHT;
+#endif
         if (strip && color != previous_color) {
             ESP_ERROR_CHECK(led_strip_set_pixel(strip, 0, color >> 16, (color >> 8) & 0xff,
                                                color & 0xff));

@@ -3,6 +3,7 @@
 
 #include <string.h>
 
+#include "device_hid.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "esp_check.h"
@@ -14,8 +15,11 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "tusb.h"
+#include "usb_microphone.h"
 
 void audio_stream_s31_view(s31_audio_view_t *view);
+extern const uint8_t s31_font[] asm("_binary_s31_font_bin_start");
 
 /* Maple ESP32-S31 Alef J1 SPI LCD pinout (12-pin FPC, hardware backlight). */
 enum {
@@ -201,9 +205,17 @@ static void display_task(void *arg)
     }
 
     s31_audio_view_t view = {0};
+    s31_screen_t screen = {0};
     while (true) {
         audio_stream_s31_view(&view);
-        s31_screen_draw(pixels, &view, (uint32_t)(esp_timer_get_time() / 1000));
+        const bool usb_bus_active = usb_microphone_bus_active();
+        view.usb_connected &= usb_bus_active;
+        view.usb_mic_connected = usb_bus_active && tud_audio_mounted();
+        uint8_t hid[STICKS3_HID_STATUS_SIZE];
+        const device_hid_transport_t hid_transport = device_hid_status(hid);
+        view.hid_ready = (hid_transport == DEVICE_HID_BLUETOOTH || usb_bus_active) && (hid[1] & 1u) != 0;
+        view.hid_leds = view.hid_ready ? hid[2] : 0;
+        s31_screen_draw(&screen, pixels, s31_font, &view, (uint32_t)(esp_timer_get_time() / 1000));
         flush_frame(io, done, pixels, dma);
         vTaskDelay(pdMS_TO_TICKS(LCD_FRAME_MS));
     }

@@ -8,10 +8,11 @@ test.each([
   { board: "ESP32-S3 legacy", vendorId: 0x303a, productId: 0x4001, rate: 48000, capacity: 4194304, configurable: false },
   { board: "RP2040 legacy", vendorId: 0xcafe, productId: 0x4030, rate: 16000, capacity: 192000, configurable: false },
   { board: "ESP32-S3", vendorId: 0x303a, productId: 0x4001, rate: 16000, capacity: 4194304, configurable: true },
+  { board: "ESP32-S31", vendorId: 0x303a, productId: 0x4001, rate: 16000, capacity: 4194304, configurable: true },
   { board: "Stick S3", vendorId: 0x303a, productId: 0x8456, rate: 16000, capacity: 4194304, configurable: true },
   { board: "RP2040", vendorId: 0xcafe, productId: 0x4030, rate: 48000, capacity: 212992, configurable: true },
 ])("$board USB preloads PCM and reconnects at $rate Hz while another device stays connected", async ({
-  vendorId, productId, rate, capacity, configurable,
+  board, vendorId, productId, rate, capacity, configurable,
 }) => {
   const samples = Uint8Array.from({ length: 5300 }, (_, index) => index % 251);
   const received = new Uint8Array(samples.byteLength);
@@ -30,6 +31,7 @@ test.each([
   let reportedVersion: string | undefined = "0.1.10";
   let nextTrackCount = 0;
   const hasNextTrack = esp32 && configurable;
+  const hasHidRoutes = board === "ESP32-S31";
   const link = {
     vendorId, productId, serialNumber: "DEADBEEF1234", deviceVersionSubminor: 5,
     configuration: { interfaces: [
@@ -114,6 +116,8 @@ test.each([
   let peerRestarts = 0;
   let peerHidLeds = 0;
   const peerHidActions: number[] = [];
+  let peerHidRoute = 0;
+  const peerHidRouteWrites: number[][] = [];
   const peer = {
     ...link, serialNumber: "DEADBEEF5678",
     async open() { this.opened = true; },
@@ -121,6 +125,10 @@ test.each([
     async claimInterface() {},
     async controlTransferIn(request: USBControlTransferParameters) {
       if (!this.opened) return { status: "stall" };
+      if (request.request === 0x51 && hasHidRoutes) {
+        return { status: "ok", data: new DataView(Uint8Array.of(
+          3, peerHidRoute, 1, Number(!!peerHidRoute), 0, 3, 0x3a, 0x30, 1, 0x40).buffer) };
+      }
       if (request.request === 0x50 && esp32 && configurable) {
         return { status: "ok", data: new DataView(Uint8Array.of(1, 1, peerHidLeds, 3, 0x3a, 0x30, productId & 0xff, productId >> 8).buffer) };
       }
@@ -146,6 +154,12 @@ test.each([
     },
     async controlTransferOut(request: USBControlTransferParameters, value?: DataView | Uint8Array) {
       if (!this.opened) throw new Error("Command sent to a closed device");
+      if (request.request === 0x51 && hasHidRoutes && value instanceof Uint8Array) {
+        if (value.length === 1) peerHidRoute = value[0]!;
+        if (value[0] !== peerHidRoute) return { status: "stall" };
+        peerHidRouteWrites.push([...value]);
+        return { status: "ok", bytesWritten: value.byteLength };
+      }
       if (request.request === 0x50 && esp32 && configurable && value) {
         peerHidActions.push(new Uint8Array(value.buffer, value.byteOffset, value.byteLength)[0]!);
         return { status: "ok", bytesWritten: value.byteLength };
@@ -224,7 +238,15 @@ test.each([
       expect(other.pairingCode).toBeUndefined();
       expect(other.setPairingCode).toBeUndefined();
     }
-    if (esp32 && configurable) {
+    if (hasHidRoutes) {
+      const hid = other.hid!;
+      expect(await hid.read()).toMatchObject({ ready: false, routes: { usb: true, bluetooth: true, active: undefined } });
+      expect((await hid.selectTransport!("bluetooth")).routes?.active).toBe("bluetooth");
+      await hid.press("mute", "bluetooth");
+      await expect(hid.press("mute", "usb")).rejects.toThrow();
+      expect(peerHidRouteWrites).toEqual([[2], [2, 1]]);
+      expect(peerHidActions).toEqual([]);
+    } else if (esp32 && configurable) {
       expect(other.hid).toBeDefined();
       expect((await other.hid!.read()).mute).toBe(false);
       await other.hid!.press("mute");

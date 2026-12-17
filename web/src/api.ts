@@ -1,5 +1,5 @@
-import { decodeHidStatus, hidActions } from "./hid";
-import type { HidControl } from "./hid";
+import { decodeHidRoutes, decodeHidStatus, hidActions, hidTransports } from "./hid";
+import type { HidControl, HidTransport } from "./hid";
 import { z } from "zod";
 import { decodeDeviceName, deviceNamePrefix, validDeviceSuffix } from "./device-name";
 import type { DeviceName } from "./device-name";
@@ -105,6 +105,8 @@ type AudioLink = {
   readonly writeMicMode?: ((value: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
   readonly readHid?: (() => Promise<DataView | undefined>) | undefined;
   readonly writeHid?: ((action: number) => Promise<void>) | undefined;
+  readonly readHidRoutes?: (() => Promise<DataView | undefined>) | undefined;
+  readonly writeHidRoute?: ((value: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
   readonly readLiveStatus?: (() => Promise<DataView | undefined>) | undefined;
   readonly pair?: ((code: string) => Promise<void>) | undefined;
   readonly supportsRestart: () => Promise<boolean>;
@@ -258,6 +260,7 @@ async function connectBluetooth(device: BluetoothDevice, onDisconnect: () => voi
     const micMode = await optionalCharacteristic("11");
     const liveStatus = await optionalCharacteristic("12");
     const hid = await optionalCharacteristic("13");
+    const hidRoutes = await optionalCharacteristic("14");
     const command = await remote.getCharacteristic(uuid("2"));
     const data = await remote.getCharacteristic(uuid("3"));
     const status = await remote.getCharacteristic(uuid("4"));
@@ -345,6 +348,11 @@ async function connectBluetooth(device: BluetoothDevice, onDisconnect: () => voi
       async writeHid(action: number) {
         if (!hid) throw new ProtocolError(messages.hid.unavailable);
         await hid.writeValueWithResponse(Uint8Array.of(action));
+      },
+      async readHidRoutes() { return hidRoutes?.readValue(); },
+      async writeHidRoute(value: Uint8Array<ArrayBuffer>) {
+        if (!hidRoutes) throw new ProtocolError(messages.hid.unavailable);
+        await hidRoutes.writeValueWithResponse(value);
       },
       async readLiveStatus() { return liveStatus?.readValue(); },
       async writeName(value) {
@@ -510,7 +518,32 @@ export async function connect(target: ConnectionTarget, onDisconnect: (reason?: 
       return saved;
     }) : undefined;
     const hidState = decodeHidStatus(await operation(async () => link.readHid?.()));
-    const hid: HidControl | undefined = hidState && link.writeHid ? {
+    const hidRoutes = hidState && decodeHidRoutes(await operation(async () => link.readHidRoutes?.()));
+    const readLiveStatus = link.readLiveStatus
+      ? () => operation(async () => decodeLiveStatus(await link.readLiveStatus!()))
+      : undefined;
+    const live = hidState && !hidRoutes ? await readLiveStatus?.() : undefined;
+    const usbHid = live?.usbMicEnabled ?? savedMicMode?.usb ?? (target.kind === "usb");
+    const bluetoothHid = live?.btMicEnabled ?? savedMicMode?.bluetooth ?? false;
+    const legacyTransport: HidTransport | undefined = usbHid === bluetoothHid ? undefined : usbHid ? "usb" : "bluetooth";
+    const readHidRoutes = async () => {
+      const status = decodeHidRoutes(await link.readHidRoutes!());
+      if (!status) throw new ProtocolError(messages.hid.unavailable);
+      return status;
+    };
+    const hid: HidControl | undefined = hidRoutes && link.writeHidRoute ? {
+      transports: ["usb", "bluetooth"],
+      read: () => operation(readHidRoutes),
+      selectTransport: transport => operation(async () => {
+        await link.writeHidRoute!(Uint8Array.of(hidTransports[transport]));
+        return readHidRoutes();
+      }),
+      press: (action, transport) => operation(async () => {
+        if (!transport) throw new ProtocolError(messages.hid.selectLink);
+        await link.writeHidRoute!(Uint8Array.of(hidTransports[transport], hidActions[action]));
+      }),
+    } : hidState && link.writeHid ? {
+      ...(legacyTransport ? { transports: [legacyTransport] } : {}),
       read: () => operation(async () => {
         const status = decodeHidStatus(await link.readHid!());
         if (!status) throw new ProtocolError(messages.hid.unavailable);
@@ -518,9 +551,6 @@ export async function connect(target: ConnectionTarget, onDisconnect: (reason?: 
       }),
       press: action => operation(() => link.writeHid!(hidActions[action])),
     } : undefined;
-    const readLiveStatus = link.readLiveStatus
-      ? () => operation(async () => decodeLiveStatus(await link.readLiveStatus!()))
-      : undefined;
     const restart = await operation(link.supportsRestart) ? () => operation(link.restart) : undefined;
     const rename = deviceName ? (suffix: string) => operation(async () => {
       if (!validDeviceSuffix(suffix)) throw new ProtocolError(messages.deviceRename.invalid);

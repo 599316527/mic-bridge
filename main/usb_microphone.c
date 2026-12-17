@@ -10,6 +10,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "tusb.h"
+#if CONFIG_IDF_TARGET_ESP32S31
+#include "soc/usb_dwc_struct.h"
+#endif
 #if CFG_TUD_HID
 #include "sticks3_hid.h"
 #endif
@@ -25,6 +28,28 @@ static atomic_uint speaker_audio_at_ms;
 static uint8_t mic_frame[AUDIO_MAX_PACKET_BYTES];
 static size_t mic_frame_offset;
 static size_t mic_frame_size;
+
+#if CONFIG_IDF_TARGET_ESP32S31
+bool usb_microphone_bus_active(void)
+{
+    static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
+    static uint32_t last_frame;
+    static int64_t last_sof_us;
+    if (!tud_mounted() || tud_suspended()) return false;
+
+    // A cable pull can leave TinyUSB mounted while the board is externally powered.
+    portENTER_CRITICAL(&lock);
+    const int64_t now = esp_timer_get_time();
+    const uint32_t frame = USB_OTGHS.dsts_reg.soffn;
+    if (frame != last_frame) {
+        last_frame = frame;
+        last_sof_us = now;
+    }
+    const bool active = last_sof_us != 0 && now - last_sof_us < 120000;
+    portEXIT_CRITICAL(&lock);
+    return active;
+}
+#endif
 
 static void reset_mic_frame(void)
 {

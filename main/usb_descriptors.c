@@ -14,8 +14,8 @@
 #define USB_HID_INTERFACES 1
 enum { USB_HID_INTERFACE = 3, USB_HID_OUT = 0x04, USB_HID_IN = 0x84, USB_HID_PACKET_BYTES = 8 };
 
-static const uint8_t telephony_relative[] = {TELEPHONY_HID_DESCRIPTOR(HID_RELATIVE)};
-static const uint8_t telephony_absolute[] = {TELEPHONY_HID_DESCRIPTOR(HID_ABSOLUTE)};
+static const uint8_t telephony_relative[] = {TELEPHONY_HID_DESCRIPTOR(true)};
+static const uint8_t telephony_absolute[] = {TELEPHONY_HID_DESCRIPTOR(false)};
 _Static_assert(sizeof(telephony_relative) == sizeof(telephony_absolute), "HID report descriptor length mismatch");
 
 const uint8_t *tud_hid_descriptor_report_cb(uint8_t instance)

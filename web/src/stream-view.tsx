@@ -271,7 +271,7 @@ export function StreamView({
                 )}
               </>
             )}
-            <HidPanel devices={state.devices} selectedIds={state.streamDeviceIds} />
+            <HidPanel devices={state.devices} />
           </div>
         </aside>
       </div>

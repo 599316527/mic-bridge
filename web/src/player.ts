@@ -1,4 +1,4 @@
-import type { HidAction } from "./hid";
+import type { HidAction, HidTransport } from "./hid";
 import type { AudioConnection, ConnectionKind } from "./api";
 import { createDevices } from "./devices";
 import type { DeviceState } from "./devices";
@@ -363,10 +363,15 @@ export const player = {
   async readDeviceHid(id: string) {
     return devices.connection(id)?.hid?.read();
   },
-  async pressDeviceHid(id: string, action: HidAction) {
+  async selectDeviceHidTransport(id: string, transport: HidTransport) {
+    const selectTransport = devices.connection(id)?.hid?.selectTransport;
+    if (!selectTransport) throw new LocalizedError(messages.hid.unavailable);
+    return selectTransport(transport);
+  },
+  async pressDeviceHid(id: string, action: HidAction, transport?: HidTransport) {
     const hid = devices.connection(id)?.hid;
     if (!hid) throw new LocalizedError(messages.hid.unavailable);
-    await hid.press(action);
+    await hid.press(action, transport);
   },
   async readDeviceStorage(id: string) {
     const link = devices.connection(id);

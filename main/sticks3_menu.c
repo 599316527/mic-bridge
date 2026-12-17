@@ -18,7 +18,7 @@ static void select_next_audio(sticks3_menu_t *menu, const sticks3_audio_view_t *
 {
     menu->stream_toast.target = STREAM_IDLE;
     if (audio->offline_mode) {
-        menu->toast = audio_stream_sticks3_next_track() ? "已切换下一首" : "没有下一首";
+        menu->toast = audio_stream_next_offline_track() ? "已切换下一首" : "没有下一首";
     } else {
         const audio_indicator_status_t status = audio_stream_indicator_status();
         menu->toast = "没有下一首";
@@ -156,7 +156,7 @@ void sticks3_menu_update(sticks3_menu_t *menu, const sticks3_audio_view_t *audio
     }
     if (menu->page == STICKS3_MENU_CLOSED) {
         if (events & STICKS3_SIDE_SINGLE) sticks3_hid_action(STICKS3_HID_TOGGLE_MUTE);
-        if (events & STICKS3_SIDE_DOUBLE) select_next_audio(menu, audio, now);
+        if (events & STICKS3_PRIMARY_DOUBLE) select_next_audio(menu, audio, now);
     } else if (events & STICKS3_SIDE_SINGLE) {
         unsigned count = 0;
         if (menu->page == STICKS3_MENU_ROOT) count = root_rows;

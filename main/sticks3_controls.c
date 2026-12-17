@@ -2,7 +2,7 @@
 
 #include <stdlib.h>
 
-enum { SIDE_LONG_PRESS_MS = 600, SIDE_DOUBLE_CLICK_MS = 280,
+enum { SIDE_LONG_PRESS_MS = 600,
        ORIENTATION_MIN_GRAVITY = 9000, ORIENTATION_SAMPLES = 4 };
 
 void sticks3_buttons_init(sticks3_buttons_t *buttons, bool primary, bool side)
@@ -28,13 +28,8 @@ unsigned sticks3_buttons_update(sticks3_buttons_t *buttons, bool primary, bool s
     if (mode != buttons->mode) {
         if (mode == STICKS3_BUTTONS_RING || buttons->mode == STICKS3_BUTTONS_RING) buttons->primary.armed = false;
         buttons->mode = mode;
-        buttons->side_click_pending = false;
+        buttons->primary_click.pending = false;
         buttons->side.armed = false;
-    }
-    if (buttons->side_click_pending && !buttons->side.held &&
-        now - buttons->side_released_ms >= SIDE_DOUBLE_CLICK_MS) {
-        events |= STICKS3_SIDE_SINGLE;
-        buttons->side_click_pending = false;
     }
     const bool side_changed = debounce(&buttons->side, side);
     if (side_changed && side) {
@@ -43,14 +38,8 @@ unsigned sticks3_buttons_update(sticks3_buttons_t *buttons, bool primary, bool s
     } else if (side_changed && buttons->side.armed) {
         if (now - buttons->side_pressed_ms >= SIDE_LONG_PRESS_MS) {
             events |= STICKS3_SIDE_LONG;
-        } else if (mode != STICKS3_BUTTONS_HOME) {
-            events |= STICKS3_SIDE_SINGLE;
-        } else if (buttons->side_click_pending) {
-            events |= STICKS3_SIDE_DOUBLE;
-            buttons->side_click_pending = false;
         } else {
-            buttons->side_click_pending = true;
-            buttons->side_released_ms = now;
+            events |= STICKS3_SIDE_SINGLE;
         }
         buttons->side.armed = false;
     }
@@ -58,17 +47,20 @@ unsigned sticks3_buttons_update(sticks3_buttons_t *buttons, bool primary, bool s
         events |= STICKS3_SIDE_LONG;
         buttons->side.armed = false;
     }
-    if (events & STICKS3_SIDE_LONG) buttons->side_click_pending = false;
+    bool primary_released = false;
     if (debounce(&buttons->primary, primary)) {
         if (primary && screen_off) {
             buttons->primary.armed = false;
+            buttons->primary_click.pending = false;
             return STICKS3_WAKE;
         }
-        if (!primary && buttons->primary.armed) {
-            events |= STICKS3_PRIMARY;
-        }
+        primary_released = !primary && buttons->primary.armed;
         buttons->primary.armed = primary;
     }
+    const playback_click_event_t click = playback_click_update(&buttons->primary_click, primary_released,
+        mode == STICKS3_BUTTONS_HOME && !screen_off, now);
+    if (click == PLAYBACK_CLICK_SINGLE) events |= STICKS3_PRIMARY;
+    if (click == PLAYBACK_CLICK_DOUBLE) events |= STICKS3_PRIMARY_DOUBLE;
     return events;
 }
 
@@ -80,7 +72,8 @@ unsigned sticks3_screen_idle_update(sticks3_screen_idle_t *idle, sticks3_screen_
         [STICKS3_SCREEN_5_MINUTES] = 300000, [STICKS3_SCREEN_NEVER] = 0,
     };
     if (events) {
-        if ((events & STICKS3_WAKE) || (idle->off && (events & STICKS3_PRIMARY))) events &= STICKS3_SHAKE;
+        if ((events & STICKS3_WAKE) ||
+            (idle->off && (events & (STICKS3_PRIMARY | STICKS3_PRIMARY_DOUBLE)))) events &= STICKS3_SHAKE;
         idle->last_activity_ms = now;
         idle->off = false;
     } else if (timeout_ms[setting] && now - idle->last_activity_ms >= timeout_ms[setting]) {

@@ -2,9 +2,10 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "playback_click.h"
 
 enum { STICKS3_PRIMARY = 1, STICKS3_SIDE_SINGLE = 2, STICKS3_SIDE_LONG = 4,
-       STICKS3_WAKE = 8, STICKS3_SHAKE = 16, STICKS3_SIDE_DOUBLE = 32 };
+       STICKS3_WAKE = 8, STICKS3_SHAKE = 16, STICKS3_PRIMARY_DOUBLE = 32 };
 typedef enum {
     STICKS3_SCREEN_1_MINUTE, STICKS3_SCREEN_2_MINUTES, STICKS3_SCREEN_5_MINUTES,
     STICKS3_SCREEN_NEVER, STICKS3_SCREEN_TIMEOUT_COUNT,
@@ -28,9 +29,9 @@ typedef struct {
 typedef enum { STICKS3_BUTTONS_HOME, STICKS3_BUTTONS_MENU, STICKS3_BUTTONS_RING } sticks3_button_mode_t;
 typedef struct {
     sticks3_key_t primary, side;
-    uint32_t side_pressed_ms, side_released_ms;
+    uint32_t side_pressed_ms;
     sticks3_button_mode_t mode;
-    bool side_click_pending;
+    playback_click_t primary_click;
 } sticks3_buttons_t;
 typedef struct {
     bool primary_left;

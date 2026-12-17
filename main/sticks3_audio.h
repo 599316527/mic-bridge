@@ -26,4 +26,3 @@ typedef struct {
 void audio_stream_sticks3_view(sticks3_audio_view_t *view, sticks3_waveform_speed_t speed);
 void audio_stream_sticks3_set_mic_volume(sticks3_mic_volume_t volume);
 bool audio_stream_sticks3_select_track(uint32_t index);
-bool audio_stream_sticks3_next_track(void);

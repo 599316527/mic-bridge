@@ -29,6 +29,7 @@
 #define USB_DEVICE_MIC_MODE_REQUEST 0x4e
 #define USB_DEVICE_LIVE_STATUS_REQUEST 0x4f
 #define USB_DEVICE_HID_REQUEST 0x50
+#define USB_DEVICE_HID_ROUTES_REQUEST 0x51
 #define USB_AUDIO_HEADER_SIZE 12
 
 static stream_result_t last_result;
@@ -210,9 +211,14 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, const tusb_contro
         if (request->wIndex != link_itf || request->wValue != 0) return false;
         if (request->bmRequestType == 0xc1) {
             if (stage != CONTROL_STAGE_SETUP) return true;
+#if CONFIG_IDF_TARGET_ESP32S31
+            // Control keepalives also count while BLE owns the audio stream.
+            audio_stream_set_connected(AUDIO_SOURCE_USB, true);
+#else
             if (usb_microphone_source_ready(AUDIO_SOURCE_USB)) {
                 audio_stream_set_connected(AUDIO_SOURCE_USB, true);
             }
+#endif
             requests = audio_protocol_stream_requests(AUDIO_SOURCE_USB);
             return tud_control_xfer(rhport, request, &requests, sizeof(requests));
         }
@@ -249,6 +255,20 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, const tusb_contro
         if (stage == CONTROL_STAGE_SETUP) return tud_control_xfer(rhport, request, hid, 1);
         return stage != CONTROL_STAGE_DATA || device_hid_control(hid[0]);
     }
+#if CONFIG_IDF_TARGET_ESP32S31 && CONFIG_BT_HID_DEVICE_ENABLED
+    case USB_DEVICE_HID_ROUTES_REQUEST: {
+        static uint8_t routes[DEVICE_HID_ROUTES_SIZE];
+        if (request->wIndex != link_itf || request->wValue != 0) return false;
+        if (request->bmRequestType == 0xc1) {
+            if (stage != CONTROL_STAGE_SETUP) return true;
+            device_hid_read_routes(routes);
+            return tud_control_xfer(rhport, request, routes, sizeof(routes));
+        }
+        if (request->bmRequestType != 0x41 || (request->wLength != 1 && request->wLength != 2)) return false;
+        if (stage == CONTROL_STAGE_SETUP) return tud_control_xfer(rhport, request, routes, request->wLength);
+        return stage != CONTROL_STAGE_DATA || device_hid_write_route(routes, request->wLength);
+    }
+#endif
 #endif
     case USB_DEVICE_LIVE_STATUS_REQUEST: {
         static uint8_t live[AUDIO_LIVE_STATUS_SIZE];

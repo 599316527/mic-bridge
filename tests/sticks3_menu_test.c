@@ -39,7 +39,7 @@ void audio_protocol_request_next_track(audio_source_t source)
     assert(source == AUDIO_SOURCE_USB);
     stream_next_requests++;
 }
-bool audio_stream_sticks3_next_track(void) { offline_next_requests++; return true; }
+bool audio_stream_next_offline_track(void) { offline_next_requests++; return true; }
 bool audio_stream_sticks3_select_track(uint32_t index) { (void)index; return false; }
 void audio_stream_sticks3_set_mic_volume(sticks3_mic_volume_t volume) { mic_volume = volume; }
 void audio_stream_toggle_offline(void) { offline_toggles++; }
@@ -248,10 +248,10 @@ int main(void)
     assert(hid_requests == 3 && hid_action == STICKS3_HID_TOGGLE_MUTE);
     assert(call.hid_leds == (STICKS3_HID_LED_OFF_HOOK | STICKS3_HID_LED_MUTE));
     assert(!offline_next_requests && !stream_next_requests);
-    sticks3_menu_update(&call, &audio, STICKS3_SIDE_DOUBLE, 9000);
+    sticks3_menu_update(&call, &audio, STICKS3_PRIMARY_DOUBLE, 9000);
     assert(offline_next_requests == 1 && hid_requests == 3);
     audio.offline_mode = false;
-    sticks3_menu_update(&call, &audio, STICKS3_SIDE_DOUBLE, 9100);
+    sticks3_menu_update(&call, &audio, STICKS3_PRIMARY_DOUBLE, 9100);
     assert(stream_next_requests == 1 && hid_requests == 3);
     for (unsigned offline = 0; offline <= 1; offline++) {
         audio.offline_mode = offline;

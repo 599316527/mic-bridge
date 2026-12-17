@@ -12,7 +12,7 @@
 #include "telephony_hid.h"
 
 static const char *TAG = "bt_hid";
-static uint8_t report_descriptor[] = {TELEPHONY_HID_DESCRIPTOR(0x06)};
+static uint8_t report_descriptor[] = {TELEPHONY_HID_DESCRIPTOR(true)};
 // Bluedroid keeps these pointers until registration runs and copies 50 bytes per string.
 static const char service_name[50] = "MicBridge Telephony";
 static const char service_description[50] = "Microphone call controls";

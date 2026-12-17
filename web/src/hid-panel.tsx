@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Device } from "./devices";
 import { canPressHid } from "./hid";
 import type { HidAction, HidStatus } from "./hid";
@@ -7,45 +7,81 @@ import { messages } from "./i18n";
 import { player } from "./player";
 import { localizedMessage } from "./ui-error";
 
-export function HidPanel({ devices, selectedIds }: { readonly devices: readonly Device[]; readonly selectedIds: readonly string[] }) {
-  const candidates = devices.filter(device => device.state === "online" && device.supportsHid);
-  const [chosenId, setChosenId] = useState("");
-  const device = candidates.find(device => device.id === chosenId) ?? candidates.find(device => selectedIds.includes(device.id)) ?? candidates[0];
-  const id = device?.id;
-  const [observed, setObserved] = useState<{ id: string; status: HidStatus }>();
-  const status = observed && observed.id === id ? observed.status : undefined;
+type HidObservation = { status?: HidStatus | undefined; error?: string };
+
+export function hidTargets(devices: readonly Device[], observed: ReadonlyMap<string, HidObservation>, chosenKey: string) {
+  const options = devices.flatMap(device => {
+    const status = observed.get(device.id)?.status;
+    return (device.hidTransports ?? [undefined]).map(transport => ({
+      key: `${device.id}/${transport ?? ""}`, device, transport,
+      disabled: observed.has(device.id) && !(transport && status?.routes ? status.routes[transport] : status?.ready),
+    }));
+  });
+  const chosen = options.find(option => option.key === chosenKey);
+  const target = chosen?.disabled
+    ? options.find(option => option.device.id === chosen.device.id && !option.disabled) ?? chosen
+    : chosen ?? options.find(option => !option.disabled) ?? options[0];
+  return { options, target };
+}
+
+export function HidPanel({ devices }: { readonly devices: readonly Device[] }) {
+  const candidates = useMemo(() => devices.filter(device => device.state === "online" && device.supportsHid), [devices]);
+  const [chosenKey, setChosenKey] = useState("");
+  const [observed, setObserved] = useState<ReadonlyMap<string, HidObservation>>(() => new Map());
+  const { options, target } = hidTargets(candidates, observed, chosenKey);
+  const id = target?.device.id;
+  const transport = target?.transport;
+  const observation = id ? observed.get(id) : undefined;
+  const status = observation?.status;
+  const selectedStatus = status?.routes && status.routes.active !== transport ? undefined : status;
   const [busy, setBusy] = useState(false);
-  const pressing = useRef(false);
+  const working = useRef(false);
   const [error, setError] = useState("");
-  const [pollError, setPollError] = useState("");
   const [modelError, setModelError] = useState(false);
   const sound = useRef<AudioContext | undefined>(undefined);
 
   useEffect(() => {
-    if (!id) return;
+    if (!candidates.length) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
-    setError("");
-    setPollError("");
     const poll = async () => {
-      try {
-        const next = await player.readDeviceHid(id);
-        if (active && next) { setObserved({ id, status: next }); setPollError(""); }
-      } catch (error) {
-        if (active) setPollError(localizedMessage(error, messages.hid.unavailable));
-      } finally {
-        if (active) timer = setTimeout(() => void poll(), 250);
+      const entries = await Promise.all(candidates.map(async ({ id }): Promise<[string, HidObservation]> => {
+        try {
+          return [id, { status: await player.readDeviceHid(id) }];
+        } catch (error) {
+          return [id, { error: localizedMessage(error, messages.hid.unavailable) }];
+        }
+      }));
+      if (!active) return;
+      const next = new Map(entries);
+      const selected = hidTargets(candidates, next, chosenKey).target;
+      if (selected?.transport && !selected.disabled) {
+        const { device, transport } = selected;
+        const status = next.get(device.id)?.status;
+        if (status?.routes && status.routes.active !== transport) {
+          try {
+            next.set(device.id, { status: await player.selectDeviceHidTransport(device.id, transport) });
+          } catch (error) {
+            next.set(device.id, { status, error: localizedMessage(error, messages.hid.linkFailed) });
+          }
+        }
+      }
+      if (active) {
+        setObserved(next);
+        if (selected && !selected.disabled) setChosenKey(key => key || selected.key);
+        timer = setTimeout(() => void poll(), 250);
       }
     };
     void poll();
     return () => { active = false; clearTimeout(timer); };
-  }, [id]);
+  }, [candidates, chosenKey]);
 
+  useEffect(() => { setError(""); }, [target?.key]);
   useEffect(() => () => { void sound.current?.close(); }, []);
 
   const press = async (action: HidAction) => {
-    if (!id || pressing.current || !canPressHid(status, action)) return;
-    pressing.current = true;
+    if (!id || target?.disabled || working.current || !canPressHid(selectedStatus, action)) return;
+    working.current = true;
     setBusy(true);
     setError("");
     try {
@@ -54,7 +90,7 @@ export function HidPanel({ devices, selectedIds }: { readonly devices: readonly 
       const oscillator = audio.createOscillator();
       const gain = audio.createGain();
       const at = audio.currentTime;
-      const tones = action === "mute" ? (status?.mute ? [520, 660] : [660, 420]) : action === "answer" ? [440, 880] : [330, 165];
+      const tones = action === "mute" ? (selectedStatus?.mute ? [520, 660] : [660, 420]) : action === "answer" ? [440, 880] : [330, 165];
       oscillator.type = "triangle";
       oscillator.frequency.setValueAtTime(tones[0]!, at);
       oscillator.frequency.exponentialRampToValueAtTime(tones[1]!, at + 0.13);
@@ -69,32 +105,33 @@ export function HidPanel({ devices, selectedIds }: { readonly devices: readonly 
       setError(localizedMessage(error, messages.hid.soundFailed));
     }
     try {
-      await player.pressDeviceHid(id, action);
+      await player.pressDeviceHid(id, action, transport);
     } catch (error) {
       setError(localizedMessage(error, messages.hid.failed));
     } finally {
-      pressing.current = false;
+      working.current = false;
       setBusy(false);
     }
   };
 
-  if (!device) return null;
+  if (!target) return null;
+  const message = error || observation?.error;
 
   return (
     <section className="mt-2 border-t border-border/75 pt-5" aria-label={messages.hid.title}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-sm font-bold tracking-tight">{messages.hid.title}</h2>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          {candidates.length > 1 && <select aria-label={messages.hid.device} value={id} onChange={event => setChosenId(event.target.value)} className="max-w-[220px] rounded-lg border border-border bg-background px-2 py-1 text-xs">
-            {candidates.map(device => <option key={device.id} value={device.id}>{device.name}</option>)}
-          </select>}
-        </div>
-      </div>
+      <h2 className="text-sm font-bold tracking-tight">{messages.hid.title}</h2>
+      <select aria-label={messages.hid.target} value={target.key} disabled={busy}
+        onChange={event => setChosenKey(event.target.value)}
+        className="mt-3 w-full rounded-lg border border-border bg-background px-2 py-1 text-xs">
+        {options.map(({ key, device, transport, disabled }) => <option key={key} value={key} disabled={disabled}>
+          {device.name}{transport && ` · ${transport === "usb" ? messages.hid.usbLink : messages.hid.bluetoothLink}`}
+        </option>)}
+      </select>
       <div className="relative mt-3">
-        <HidMicrophone status={status} busy={busy} onPress={action => void press(action)} onError={() => setModelError(true)} />
+        <HidMicrophone status={selectedStatus} busy={busy} onPress={action => void press(action)} onError={() => setModelError(true)} />
         {modelError && <p role="alert" className="pb-3 text-center text-xs text-destructive">{messages.hid.modelFailed}</p>}
       </div>
-      {(error || pollError) && <p role="alert" className="mt-3 text-center text-xs text-destructive">{error || pollError}</p>}
+      {message && <p role="alert" className="mt-3 text-center text-xs text-destructive">{message}</p>}
     </section>
   );
 }

@@ -8,10 +8,10 @@ docker run --rm --mount "type=bind,src=$project_dir,dst=/project" -w /project \
          case "$board" in
              esp32s3) hid_flags="-DESP_PLATFORM" ;;
              sticks3) hid_flags="-DESP_PLATFORM -DCONFIG_MICBRIDGE_STICKS3=1" ;;
-             esp32s31) hid_flags="-DESP_PLATFORM -DCONFIG_IDF_TARGET_ESP32S31=1" ;;
+             esp32s31) hid_flags="-DESP_PLATFORM -DCONFIG_IDF_TARGET_ESP32S31=1 -DCONFIG_BT_HID_DEVICE_ENABLED=1" ;;
              pico) hid_flags="-DMICBRIDGE_RP2040 -Itests/pico_stubs -Irp2040" ;;
          esac
-         cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined $hid_flags -Itests/hid_stubs -Imain main/telephony_hid.c main/sticks3_hid.c tests/hid_test.c -o /tmp/hid-test
+         cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined $hid_flags -Itests/hid_stubs -Imain main/telephony_hid.c main/sticks3_hid.c main/device_hid.c tests/hid_test.c -o /tmp/hid-test
          /tmp/hid-test
      done
      cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -DESP_PLATFORM -DCONFIG_IDF_TARGET_ESP32=1 -DCONFIG_BT_HID_DEVICE_ENABLED=1 -Itests/bt_hid_stubs -Itests/hid_stubs -I"$IDF_PATH/components/bt/host/bluedroid/api/include/api" -Imain main/telephony_hid.c main/bt_hid.c tests/bt_hid_test.c -o /tmp/bt-hid-test && /tmp/bt-hid-test && /tmp/bt-hid-test identity-first && /tmp/bt-hid-test identity-failed &&

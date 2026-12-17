@@ -11,6 +11,7 @@
 #include "hardware/watchdog.h"
 #include "name_storage.h"
 #include "offline_opus.h"
+#include "playback_click.h"
 #include "stream_opus.h"
 #include "sticks3_hid.h"
 #include "pico/multicore.h"
@@ -359,6 +360,7 @@ int main(void)
     uint64_t next_button_sample = last_frame;
     bool button_sample = false;
     bool button_down = false;
+    playback_click_t playback_click = {0};
 #ifdef PICO_DEFAULT_LED_PIN
     uint64_t led_started_at = 0;
 #endif
@@ -378,14 +380,19 @@ int main(void)
             multicore_lockout_start_blocking();
             const bool pressed = bootsel_pressed();
             multicore_lockout_end_blocking();
-            if (pressed == button_sample && pressed != button_down) {
-                button_down = pressed;
-                if (!pressed) {
-                    if (usb_online) audio_protocol_request_stream(AUDIO_SOURCE_USB);
-                    else audio_stream_toggle_offline();
-                }
-            }
+            const bool changed = pressed == button_sample && pressed != button_down;
+            if (changed) button_down = pressed;
             button_sample = pressed;
+            const playback_click_event_t click = playback_click_update(&playback_click, changed && !pressed,
+                offline_selected && !usb_online, (uint32_t)(now / 1000));
+            if (click == PLAYBACK_CLICK_DOUBLE) {
+                if (offline_audio_next_track() && offline_audio_format() != microphone_format) {
+                    usb_microphone_schedule_profile();
+                }
+            } else if (click == PLAYBACK_CLICK_SINGLE) {
+                if (usb_online) audio_protocol_request_stream(AUDIO_SOURCE_USB);
+                else audio_stream_toggle_offline();
+            }
             next_button_sample = now + 20000;
 #ifdef PICO_DEFAULT_LED_PIN
             const bool playing = offline_selected && offline_audio_is_playing();

@@ -33,10 +33,14 @@ test("HID decoder rejects malformed or incompatible reports and tolerates unsupp
   }
 });
 
-test.each([true, false])("BLE exposes HID controls only when firmware supports them (%s)", async supported => {
+test.each(["legacy-usb", "legacy-bluetooth", "dual", "unsupported"])("BLE discovers HID controls and optional link selection (%s)", async support => {
   const { connect } = await import("./api");
   let leds = 1;
   const actions: number[] = [];
+  const routeWrites: number[][] = [];
+  let ready = 3;
+  let preferred = 0;
+  const active = () => ready === 3 ? preferred : ready;
   const view = (bytes: Uint8Array) => new DataView(bytes.buffer);
   const gatt = {
     connected: false,
@@ -55,10 +59,24 @@ test.each([true, false])("BLE exposes HID controls only when firmware supports t
           } };
           case "0002": return { writeValueWithResponse: async () => {} };
           case "0003": return { writeValueWithoutResponse: async () => {} };
-          case "0013": if (supported) return {
+          case "0012": return {
+            readValue: async () => view(Uint8Array.of(1, support === "legacy-bluetooth" ? 0x24 : 0x21, 0, 0)),
+          };
+          case "0013": if (support !== "unsupported") return {
             readValue: async () => view(Uint8Array.of(1, 1, leds, 3, 0x3a, 0x30, 1, 0x40)),
             writeValueWithResponse: async (value: Uint8Array) => { actions.push(value[0]!); },
           };
+          break;
+          case "0014": if (support === "dual") return {
+            readValue: async () => view(Uint8Array.of(
+              ready, active(), 1, Number(!!active()), active() === 2 ? 4 : active() ? leds : 0, 3, 0x3a, 0x30, 1, 0x40)),
+            writeValueWithResponse: async (value: Uint8Array) => {
+              if (value.length === 1) preferred = value[0]!;
+              else if (value[0] !== active()) throw new Error("Inactive HID link");
+              routeWrites.push([...value]);
+            },
+          };
+          break;
         }
         throw new DOMException("Unsupported characteristic", "NotFoundError");
       } };
@@ -67,7 +85,27 @@ test.each([true, false])("BLE exposes HID controls only when firmware supports t
   const device = { id: "hid-test", gatt, addEventListener() {}, removeEventListener() {} } as unknown as BluetoothDevice;
   const link = await connect({ kind: "bluetooth", id: "bt:hid-test", name: "Test", device }, () => {}, "0.3.2");
   try {
-    if (!supported) { expect(link.hid).toBeUndefined(); return; }
+    if (support === "unsupported") { expect(link.hid).toBeUndefined(); return; }
+    if (support === "dual") {
+      const hid = link.hid!;
+      expect(hid.transports).toEqual(["usb", "bluetooth"]);
+      expect(await hid.read()).toMatchObject({ ready: false, routes: { usb: true, bluetooth: true, active: undefined } });
+      await expect(hid.press("mute")).rejects.toThrow();
+      expect(await hid.selectTransport!("usb")).toMatchObject({ ring: true, routes: { active: "usb" } });
+      await hid.press("answer", "usb");
+      expect(await hid.selectTransport!("bluetooth")).toMatchObject({ mute: true, ring: false, routes: { active: "bluetooth" } });
+      ready = 1;
+      await expect(hid.press("mute", "bluetooth")).rejects.toThrow("Inactive HID link");
+      expect(await hid.read()).toMatchObject({ routes: { usb: true, bluetooth: false, active: "usb" } });
+      await hid.press("reject", "usb");
+      ready = 3;
+      expect((await hid.read()).routes?.active).toBe("bluetooth");
+      expect(routeWrites).toEqual([[1], [1, 2], [2], [1, 3]]);
+      expect(actions).toEqual([]);
+      return;
+    }
+    expect(link.hid!.transports).toEqual([support === "legacy-bluetooth" ? "bluetooth" : "usb"]);
+    expect(link.hid!.selectTransport).toBeUndefined();
     expect(await link.hid!.read()).toMatchObject({ ring: true, offHook: false, mute: false });
     await link.hid!.press("answer");
     expect((await link.hid!.read()).offHook).toBe(false);

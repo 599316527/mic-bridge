@@ -26,7 +26,7 @@ void device_identity_format_names(device_identity_t *identity)
     char suffix[DEVICE_SUFFIX_MAX + 1];
     read_suffix(identity, suffix);
     snprintf(identity->bluetooth_name, sizeof(identity->bluetooth_name), "MicBridge-%s", suffix);
-    snprintf(identity->microphone_name, sizeof(identity->microphone_name), "BridgeMic-%s", suffix);
+    snprintf(identity->microphone_name, sizeof(identity->microphone_name), DEVICE_MIC_NAME_PREFIX "%s", suffix);
 #ifdef ESP_PLATFORM
     snprintf(identity->speaker_name, sizeof(identity->speaker_name), "BridgeIn-%s", suffix);
 #endif

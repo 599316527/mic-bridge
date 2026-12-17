@@ -3,6 +3,7 @@ import type { AudioConnection, ConnectionKind, ConnectionTarget, DeviceLiveStatu
 import { deviceNamePrefix } from "./device-name";
 import { feedback } from "./feedback";
 import { messages } from "./i18n";
+import type { HidTransport } from "./hid";
 import type { AudioChannels, AudioFormat, ExpectedAudioFormat } from "./pcm";
 import { LocalizedError, localizedMessage } from "./ui-error";
 import { stopDevice } from "./upload";
@@ -18,6 +19,7 @@ export type Device = {
   readonly supportsChannels: boolean;
   readonly supportsStorage: boolean;
   readonly supportsHid?: boolean;
+  readonly hidTransports?: readonly HidTransport[] | undefined;
   readonly board: "esp32s3" | "pico";
   readonly state: "connecting" | "online" | "offline" | "restarting";
   readonly error: string;
@@ -130,6 +132,7 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
         supportsChannels: link.supportsChannels, channels: link.channels,
         supportsStorage: !!link.offline,
         supportsHid: !!link.hid,
+        hidTransports: link.hid?.transports,
         pairingCode: link.pairingCode, pairingRequest: 0,
         micMode: link.micMode,
       };

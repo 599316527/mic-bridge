@@ -430,6 +430,9 @@ enum {
     IDX_CHAR_LIVE_STATUS,    IDX_VAL_LIVE_STATUS,
 #if CONFIG_BT_HID_DEVICE_ENABLED
     IDX_CHAR_HID,            IDX_VAL_HID,
+#if CONFIG_IDF_TARGET_ESP32S31
+    IDX_CHAR_HID_ROUTES,     IDX_VAL_HID_ROUTES,
+#endif
 #endif
     IDX_COUNT,
 };
@@ -465,6 +468,9 @@ static const uint8_t uuid_mic_mode[16]       = AUDIO_UUID_BYTES(0x11);
 static const uint8_t uuid_live_status[16]    = AUDIO_UUID_BYTES(0x12);
 #if CONFIG_BT_HID_DEVICE_ENABLED
 static const uint8_t uuid_hid[16]            = AUDIO_UUID_BYTES(0x13);
+#if CONFIG_IDF_TARGET_ESP32S31
+static const uint8_t uuid_hid_routes[16]     = AUDIO_UUID_BYTES(0x14);
+#endif
 #endif
 
 #define DECL_CHAR(prop_ptr) \
@@ -514,6 +520,10 @@ static const esp_gatts_attr_db_t gatt_db[IDX_COUNT] = {
 #if CONFIG_BT_HID_DEVICE_ENABLED
     [IDX_CHAR_HID]            = DECL_CHAR(&prop_rw),
     [IDX_VAL_HID]             = VAL_CHAR(uuid_hid, ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, STICKS3_HID_STATUS_SIZE),
+#if CONFIG_IDF_TARGET_ESP32S31
+    [IDX_CHAR_HID_ROUTES]     = DECL_CHAR(&prop_rw),
+    [IDX_VAL_HID_ROUTES]      = VAL_CHAR(uuid_hid_routes, ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, DEVICE_HID_ROUTES_SIZE),
+#endif
 #endif
 };
 
@@ -715,6 +725,12 @@ static void handle_gatts_read(esp_gatt_if_t gatts_if, const esp_ble_gatts_cb_par
             device_hid_status(rsp.attr_value.value);
             rsp.attr_value.len = STICKS3_HID_STATUS_SIZE;
             break;
+#if CONFIG_IDF_TARGET_ESP32S31
+        case IDX_VAL_HID_ROUTES:
+            device_hid_read_routes(rsp.attr_value.value);
+            rsp.attr_value.len = DEVICE_HID_ROUTES_SIZE;
+            break;
+#endif
 #endif
         case IDX_VAL_LIVE_STATUS:
             audio_protocol_live_status(rsp.attr_value.value);
@@ -835,6 +851,12 @@ static void handle_gatts_write(esp_gatt_if_t gatts_if, const esp_ble_gatts_cb_pa
             if (len != 1) status = ESP_GATT_INVALID_ATTR_LEN;
             else if (!device_hid_control(value[0])) status = ESP_GATT_ERROR;
             break;
+#if CONFIG_IDF_TARGET_ESP32S31
+        case IDX_VAL_HID_ROUTES:
+            if (len != 1 && len != 2) status = ESP_GATT_INVALID_ATTR_LEN;
+            else if (!device_hid_write_route(value, len)) status = ESP_GATT_ERROR;
+            break;
+#endif
 #endif
         default:
             status = ESP_GATT_WRITE_NOT_PERMIT;
@@ -854,13 +876,10 @@ static void gatts_cb(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble
         ble_gatts_if = gatts_if;
         const char *name = device_identity()->bluetooth_name;
         ESP_ERROR_CHECK(esp_ble_gap_set_device_name(name));
+        const uint8_t flags = ESP_BLE_ADV_FLAG_GEN_DISC |
+            (device_bt_mic_enabled() ? 0 : ESP_BLE_ADV_FLAG_BREDR_NOT_SPT);
         uint8_t adv_raw[21] = {
-            0x02, ESP_BLE_AD_TYPE_FLAG,
-#if CONFIG_IDF_TARGET_ESP32
-            ESP_BLE_ADV_FLAG_GEN_DISC,
-#else
-            ESP_BLE_ADV_FLAG_GEN_DISC | ESP_BLE_ADV_FLAG_BREDR_NOT_SPT,
-#endif
+            0x02, ESP_BLE_AD_TYPE_FLAG, flags,
             0x11, ESP_BLE_AD_TYPE_128SRV_CMPL,
         };
         memcpy(adv_raw + 5, uuid_service, sizeof(uuid_service));
@@ -960,12 +979,8 @@ esp_err_t ble_audio_init(void)
     esp_bluedroid_config_t bluedroid_cfg = BT_BLUEDROID_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_bluedroid_init_with_cfg(&bluedroid_cfg));
     ESP_ERROR_CHECK(esp_bluedroid_enable());
-#if CONFIG_IDF_TARGET_ESP32
-    ESP_ERROR_CHECK(classic_bt_mic_init());
-#else
     if (device_bt_mic_enabled()) {
-        return classic_bt_mic_init();
+        ESP_ERROR_CHECK(classic_bt_mic_init());
     }
-#endif
     return ble_gatt_server_init();
 }

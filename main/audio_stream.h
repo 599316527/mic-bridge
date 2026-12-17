@@ -22,6 +22,7 @@ typedef struct {
 } audio_indicator_status_t;
 
 audio_indicator_status_t audio_stream_indicator_status(void);
+bool audio_stream_next_offline_track(void);
 #endif
 void audio_stream_set_connected(audio_source_t source, bool connected);
 void audio_stream_lock(void);

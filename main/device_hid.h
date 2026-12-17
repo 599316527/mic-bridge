@@ -6,24 +6,34 @@
 #include "bt_hid.h"
 #endif
 
-// Bluetooth microphone mode selects Bluetooth HID, including when both outputs are enabled.
-static inline void device_hid_status(uint8_t value[STICKS3_HID_STATUS_SIZE])
+typedef enum { DEVICE_HID_NONE, DEVICE_HID_USB, DEVICE_HID_BLUETOOTH } device_hid_transport_t;
+
+#if CONFIG_IDF_TARGET_ESP32S31 && CONFIG_BT_HID_DEVICE_ENABLED
+#define DEVICE_HID_ROUTES_SIZE (STICKS3_HID_STATUS_SIZE + 2)
+void device_hid_read_routes(uint8_t value[DEVICE_HID_ROUTES_SIZE]);
+bool device_hid_write_route(const uint8_t *value, uint16_t len);
+device_hid_transport_t device_hid_status(uint8_t value[STICKS3_HID_STATUS_SIZE]);
+bool device_hid_control(uint8_t action);
+#else
+static inline device_hid_transport_t device_hid_status(uint8_t value[STICKS3_HID_STATUS_SIZE])
 {
 #if CONFIG_BT_HID_DEVICE_ENABLED
     if (device_bt_mic_enabled()) {
         bt_hid_status(value);
-        return;
+        return DEVICE_HID_BLUETOOTH;
     }
 #endif
 #if !CONFIG_IDF_TARGET_ESP32
     sticks3_hid_status(value);
 #endif
+    return DEVICE_HID_USB;
 }
 
 static inline bool device_hid_control(uint8_t action)
 {
 #if CONFIG_BT_HID_DEVICE_ENABLED
-    if (device_bt_mic_enabled()) return bt_hid_control(action);
+    uint8_t status[STICKS3_HID_STATUS_SIZE];
+    if (device_hid_status(status) == DEVICE_HID_BLUETOOTH) return bt_hid_control(action);
 #endif
 #if !CONFIG_IDF_TARGET_ESP32
     return sticks3_hid_control(action);
@@ -31,3 +41,4 @@ static inline bool device_hid_control(uint8_t action)
     return false;
 #endif
 }
+#endif

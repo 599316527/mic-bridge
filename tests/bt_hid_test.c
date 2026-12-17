@@ -82,6 +82,7 @@ int main(int argc, char **argv)
     // Registration arguments must outlive the callback that queued them.
     assert(strcmp(queued_app->name, "MicBridge Telephony") == 0 && queued_qos->service_type == 0);
     assert(queued_app->desc_list_len == 49 && queued_app->desc_list[1] == 0x0b && queued_app->desc_list[7] == 3);
+    assert(memcmp(queued_app->desc_list + 20, (uint8_t[]){0x09, 0x2f, 0x81, 0x06}, 4) == 0);
     emit(ESP_HIDD_REGISTER_APP_EVT, (esp_hidd_cb_param_t){.register_app.status = ESP_HIDD_SUCCESS});
     if (!identity_first) {
         assert(!bt_hid_registered() && registered_count == 0);

@@ -106,23 +106,6 @@ void audio_stream_sticks3_view(sticks3_audio_view_t *view, sticks3_waveform_spee
     }
     audio_stream_unlock();
 }
-
-static bool select_sticks3_track(uint32_t index, bool next)
-{
-    audio_stream_lock();
-    const bool selected = selected_source == AUDIO_SOURCE_OFFLINE &&
-        (next ? offline_audio_next_track() : offline_audio_select_track(index));
-    if (selected) clear_waveform();
-    const uint32_t format = selected ? offline_audio_format() : 0;
-    const bool profile_changed = selected && audio_stream_format(AUDIO_SOURCE_OFFLINE) != format;
-    if (profile_changed) atomic_store(&formats[AUDIO_SOURCE_OFFLINE], format);
-    audio_stream_unlock();
-    if (profile_changed) usb_microphone_schedule_profile();
-    return selected;
-}
-
-bool audio_stream_sticks3_select_track(uint32_t index) { return select_sticks3_track(index, false); }
-bool audio_stream_sticks3_next_track(void) { return select_sticks3_track(0, true); }
 #elif CONFIG_IDF_TARGET_ESP32S31
 enum { S31_TICKS_PER_BUCKET = 4, S31_BUCKETS_PER_COL = 2,
        S31_WAVE_HISTORY = S31_SCREEN_WIDTH * S31_BUCKETS_PER_COL };
@@ -159,20 +142,21 @@ void audio_stream_s31_view(s31_audio_view_t *view)
     audio_stream_lock();
     view->offline_mode = selected_source == AUDIO_SOURCE_OFFLINE;
     view->speaker_mode = selected_source == AUDIO_SOURCE_SPEAKER;
+    view->stream_active = !view->offline_mode && !view->speaker_mode && stream.state != STREAM_IDLE;
     if (view->offline_mode) {
-        const offline_playback_status_t offline = offline_audio_playback_status();
-        view->offline_playing = offline.playing;
-        view->format = offline.format ? (offline.format & ~OFFLINE_FORMAT_OPUS) :
+        view->offline = offline_audio_playback_status();
+        view->format = view->offline.format ? (view->offline.format & ~OFFLINE_FORMAT_OPUS) :
             audio_stream_format(AUDIO_SOURCE_OFFLINE);
-        view->compressed = (offline.format & OFFLINE_FORMAT_OPUS) != 0;
+        view->compressed = (view->offline.format & OFFLINE_FORMAT_OPUS) != 0;
     } else {
-        view->offline_playing = false;
         view->format = audio_stream_format(selected_source);
-        view->compressed = stream.state != STREAM_IDLE && stream_audio_is_compressed();
+        view->compressed = view->stream_active && stream_audio_is_compressed();
     }
+    view->loaded_seconds = view->stream_active ? stream_audio_loaded_seconds(&stream) : 0;
     view->usb_mic_enabled = device_usb_mic_enabled();
     view->bt_mic_enabled = device_bt_mic_enabled();
     view->bt_mic_connected = bt_mic_is_connected();
+    view->usb_connected = connected[AUDIO_SOURCE_USB];
     view->ble_connected = connected[AUDIO_SOURCE_BLE];
     snprintf(view->mic_name, sizeof(view->mic_name), "%s", device_identity()->microphone_name);
     unsigned cursor = s31_wave_head;
@@ -187,6 +171,29 @@ void audio_stream_s31_view(s31_audio_view_t *view)
     }
     audio_stream_unlock();
 }
+#endif
+
+static bool select_offline_track(uint32_t index, bool next)
+{
+    audio_stream_lock();
+    const bool selected = selected_source == AUDIO_SOURCE_OFFLINE &&
+        (next ? offline_audio_next_track() : offline_audio_select_track(index));
+#if CONFIG_MICBRIDGE_STICKS3
+    if (selected) clear_waveform();
+#elif CONFIG_IDF_TARGET_ESP32S31
+    if (selected) s31_clear_waveform();
+#endif
+    const uint32_t format = selected ? offline_audio_format() : 0;
+    const bool profile_changed = selected && audio_stream_format(AUDIO_SOURCE_OFFLINE) != format;
+    if (profile_changed) atomic_store(&formats[AUDIO_SOURCE_OFFLINE], format);
+    audio_stream_unlock();
+    if (profile_changed) usb_microphone_schedule_profile();
+    return selected;
+}
+
+bool audio_stream_next_offline_track(void) { return select_offline_track(0, true); }
+#if CONFIG_MICBRIDGE_STICKS3
+bool audio_stream_sticks3_select_track(uint32_t index) { return select_offline_track(index, false); }
 #endif
 
 static bool select_offline_format(void)

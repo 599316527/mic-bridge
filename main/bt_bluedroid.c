@@ -7,6 +7,10 @@
 #include "bt_mic_buffer.h"
 #include "device_identity.h"
 #include "device_pairing.h"
+#include "device_hid.h"
+#if CONFIG_BT_HID_DEVICE_ENABLED
+#include "bt_hid.h"
+#endif
 #include "esp_app_desc.h"
 #include "esp_bt.h"
 #include "esp_bt_defs.h"
@@ -41,6 +45,7 @@ static atomic_int bt_reconnect_attempts;
 static atomic_int bt_hfp_state = ESP_HF_CLIENT_CONNECTION_STATE_DISCONNECTED;
 static esp_bd_addr_t bt_last_peer;
 static bool bt_has_peer;
+static bool bt_hfp_initialized;
 static esp_timer_handle_t bt_reconnect_timer;
 static portMUX_TYPE bt_peer_mux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -269,14 +274,39 @@ static void classic_bt_apply_cod(void)
     }
 }
 
+static void classic_bt_profiles_ready(void)
+{
+    classic_bt_apply_cod();
+#if CONFIG_BT_HID_DEVICE_ENABLED
+    if (!bt_hid_registered()) return;
+    if (atomic_load(&bt_hfp_state) == ESP_HF_CLIENT_CONNECTION_STATE_SLC_CONNECTED) {
+        bt_hid_connect(bt_last_peer);
+    }
+#endif
+    if (!bt_hfp_initialized) return;
+    if (atomic_load(&bt_mic_connected)) return;
+    esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE);
+    bt_reconnect_schedule(BT_RECONNECT_BOOT_MS);
+}
+
+#if CONFIG_BT_HID_DEVICE_ENABLED
+static void classic_hid_connected(const uint8_t *peer)
+{
+    if (atomic_load(&bt_hfp_state) != ESP_HF_CLIENT_CONNECTION_STATE_DISCONNECTED) return;
+    esp_bd_addr_t address;
+    memcpy(address, peer, sizeof(address));
+    const esp_err_t result = esp_hf_client_connect(address);
+    if (result != ESP_OK) ESP_LOGW(TAG, "HFP connect after HID failed: %s", esp_err_to_name(result));
+}
+#endif
+
 static void hf_client_cb(esp_hf_client_cb_event_t event, esp_hf_client_cb_param_t *param)
 {
     switch (event) {
     case ESP_HF_CLIENT_PROF_STATE_EVT:
         if (param->prof_stat.state == ESP_HF_INIT_SUCCESS) {
-            classic_bt_apply_cod();
-            esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE);
-            bt_reconnect_schedule(BT_RECONNECT_BOOT_MS);
+            bt_hfp_initialized = true;
+            classic_bt_profiles_ready();
         }
         break;
     case ESP_HF_CLIENT_CONNECTION_STATE_EVT:
@@ -293,6 +323,9 @@ static void hf_client_cb(esp_hf_client_cb_event_t event, esp_hf_client_cb_param_
             bt_peer_save(param->conn_stat.remote_bda);
             esp_bt_gap_set_scan_mode(ESP_BT_NON_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
             if (param->conn_stat.state == ESP_HF_CLIENT_CONNECTION_STATE_SLC_CONNECTED) {
+#if CONFIG_BT_HID_DEVICE_ENABLED
+                bt_hid_connect(param->conn_stat.remote_bda);
+#endif
                 esp_hf_client_volume_update(ESP_HF_VOLUME_CONTROL_TARGET_MIC, 15);
                 esp_hf_client_volume_update(ESP_HF_VOLUME_CONTROL_TARGET_SPK, 15);
             }
@@ -357,6 +390,9 @@ static esp_err_t classic_bt_mic_init(void)
     };
     ESP_ERROR_CHECK(esp_timer_create(&reconnect_args, &bt_reconnect_timer));
     bt_peer_load();
+#if CONFIG_BT_HID_DEVICE_ENABLED
+    ESP_ERROR_CHECK(bt_hid_init(classic_bt_profiles_ready, classic_hid_connected));
+#endif
     ESP_ERROR_CHECK(esp_hf_client_register_callback(hf_client_cb));
     ESP_ERROR_CHECK(esp_hf_client_init());
     ESP_ERROR_CHECK(esp_hf_client_register_data_callback(hf_client_incoming_cb, hf_client_outgoing_cb));
@@ -392,6 +428,9 @@ enum {
     IDX_CHAR_MIC_MODE,       IDX_VAL_MIC_MODE,
 #endif
     IDX_CHAR_LIVE_STATUS,    IDX_VAL_LIVE_STATUS,
+#if CONFIG_BT_HID_DEVICE_ENABLED
+    IDX_CHAR_HID,            IDX_VAL_HID,
+#endif
     IDX_COUNT,
 };
 
@@ -424,6 +463,9 @@ static const uint8_t uuid_pairing_cfg[16]    = AUDIO_UUID_BYTES(0x10);
 static const uint8_t uuid_mic_mode[16]       = AUDIO_UUID_BYTES(0x11);
 #endif
 static const uint8_t uuid_live_status[16]    = AUDIO_UUID_BYTES(0x12);
+#if CONFIG_BT_HID_DEVICE_ENABLED
+static const uint8_t uuid_hid[16]            = AUDIO_UUID_BYTES(0x13);
+#endif
 
 #define DECL_CHAR(prop_ptr) \
     {{ESP_GATT_AUTO_RSP}, {ESP_UUID_LEN_16, (uint8_t *)&char_decl_uuid, ESP_GATT_PERM_READ, 1, 1, (uint8_t *)(prop_ptr)}}
@@ -469,6 +511,10 @@ static const esp_gatts_attr_db_t gatt_db[IDX_COUNT] = {
 #endif
     [IDX_CHAR_LIVE_STATUS]    = DECL_CHAR(&prop_read),
     [IDX_VAL_LIVE_STATUS]     = VAL_CHAR(uuid_live_status, ESP_GATT_PERM_READ, AUDIO_LIVE_STATUS_SIZE),
+#if CONFIG_BT_HID_DEVICE_ENABLED
+    [IDX_CHAR_HID]            = DECL_CHAR(&prop_rw),
+    [IDX_VAL_HID]             = VAL_CHAR(uuid_hid, ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, STICKS3_HID_STATUS_SIZE),
+#endif
 };
 
 #define LINK_TUNING_STEP_US (250u * 1000u)
@@ -664,6 +710,12 @@ static void handle_gatts_read(esp_gatt_if_t gatts_if, const esp_ble_gatts_cb_par
             rsp.attr_value.len = 1;
             break;
 #endif
+#if CONFIG_BT_HID_DEVICE_ENABLED
+        case IDX_VAL_HID:
+            device_hid_status(rsp.attr_value.value);
+            rsp.attr_value.len = STICKS3_HID_STATUS_SIZE;
+            break;
+#endif
         case IDX_VAL_LIVE_STATUS:
             audio_protocol_live_status(rsp.attr_value.value);
             rsp.attr_value.len = AUDIO_LIVE_STATUS_SIZE;
@@ -776,6 +828,12 @@ static void handle_gatts_write(esp_gatt_if_t gatts_if, const esp_ble_gatts_cb_pa
         case IDX_VAL_MIC_MODE:
             if (len != 1) status = ESP_GATT_INVALID_ATTR_LEN;
             else if (!device_mic_mode_store(value[0])) status = ESP_GATT_ERROR;
+            break;
+#endif
+#if CONFIG_BT_HID_DEVICE_ENABLED
+        case IDX_VAL_HID:
+            if (len != 1) status = ESP_GATT_INVALID_ATTR_LEN;
+            else if (!device_hid_control(value[0])) status = ESP_GATT_ERROR;
             break;
 #endif
         default:

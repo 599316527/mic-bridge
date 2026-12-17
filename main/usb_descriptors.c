@@ -8,28 +8,14 @@
 
 #if CFG_TUD_HID
 #include "sticks3_hid.h"
+#include "telephony_hid.h"
 
 #define USB_HID_BYTES TUD_HID_INOUT_DESC_LEN
 #define USB_HID_INTERFACES 1
 enum { USB_HID_INTERFACE = 3, USB_HID_OUT = 0x04, USB_HID_IN = 0x84, USB_HID_PACKET_BYTES = 8 };
 
-#define TELEPHONY_REPORT(mute_flags) \
-    HID_USAGE_PAGE(HID_USAGE_PAGE_TELEPHONY), HID_USAGE(0x01), \
-    HID_COLLECTION(HID_COLLECTION_APPLICATION), \
-    HID_REPORT_ID(STICKS3_HID_REPORT_ID) \
-    HID_LOGICAL_MIN(0), HID_LOGICAL_MAX(1), HID_REPORT_SIZE(1), HID_REPORT_COUNT(1), \
-    HID_USAGE(0x20), HID_INPUT(HID_DATA | HID_VARIABLE | HID_ABSOLUTE), /* Hook Switch */ \
-    HID_USAGE(0x2f), HID_INPUT(HID_DATA | HID_VARIABLE | (mute_flags)), /* Phone Mute */ \
-    HID_USAGE(0x26), HID_INPUT(HID_DATA | HID_VARIABLE | HID_ABSOLUTE), /* Drop */ \
-    HID_REPORT_COUNT(5), HID_INPUT(HID_CONSTANT), \
-    HID_USAGE_PAGE(HID_USAGE_PAGE_LED), \
-    HID_USAGE(0x18), HID_USAGE(0x17), HID_USAGE(0x09), /* Ring, Off-Hook, Mute */ \
-    HID_REPORT_COUNT(3), HID_OUTPUT(HID_DATA | HID_VARIABLE | HID_ABSOLUTE), \
-    HID_REPORT_COUNT(5), HID_OUTPUT(HID_CONSTANT), \
-    HID_COLLECTION_END
-
-static const uint8_t telephony_relative[] = {TELEPHONY_REPORT(HID_RELATIVE)};
-static const uint8_t telephony_absolute[] = {TELEPHONY_REPORT(HID_ABSOLUTE)};
+static const uint8_t telephony_relative[] = {TELEPHONY_HID_DESCRIPTOR(HID_RELATIVE)};
+static const uint8_t telephony_absolute[] = {TELEPHONY_HID_DESCRIPTOR(HID_ABSOLUTE)};
 _Static_assert(sizeof(telephony_relative) == sizeof(telephony_absolute), "HID report descriptor length mismatch");
 
 const uint8_t *tud_hid_descriptor_report_cb(uint8_t instance)

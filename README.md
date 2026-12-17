@@ -112,10 +112,18 @@ The Mac keeps its existing network; firmware does not enable Wi-Fi.
 
 ## HID microphone controls
 
-ESP32-S3 and StickS3 expose the same USB Telephony HID protocol. Connect the
-board's native USB data port to the phone or computer running the calling app.
-Control the board over USB or BLE from the streaming page's **HID control** panel
-or the CLI. ESP32-S3 needs no screen or physical call buttons.
+ESP32-S3, StickS3, ESP32-S31, and RP2040/Pico expose USB Telephony HID through
+their native USB data port. Classic ESP32 and ESP32-S31 also expose Classic
+Bluetooth Telephony HID alongside their HFP Bluetooth microphone. Pair
+**BridgeMic-XXXX** with the phone or computer running the calling app; HID and
+HFP connect to the same host.
+
+Use the streaming page's **HID control** panel or the CLI to send Mute, Answer,
+and Reject. Classic ESP32 accepts controls over BLE, RP2040/Pico over USB, and
+ESP32-S3/StickS3 over USB or BLE. ESP32-S31 accepts controls over USB in Bluetooth
+microphone mode, and over USB or BLE in USB microphone mode. Its HID controls
+select Bluetooth whenever Bluetooth microphone mode is enabled, including when
+both microphone outputs are enabled. No screen or physical call buttons are required.
 
 The panel below Streaming Targets shows a flat conference speakerphone with a
 perforated grille, a triangular control panel, and three clickable buttons.
@@ -124,7 +132,7 @@ unmuted and red when muted. Incoming calls animate the light rings and illuminat
 Answer and Reject; the Answer light stays on while the host reports Off-Hook.
 Each button plays a different sound. Host output reports determine the displayed
 state, so sending Answer does not immediately mark a call as connected.
-The calling app must support USB Telephony HID and send its LED output reports.
+The calling app must support Telephony HID over the selected transport and send its LED output reports.
 
 ```sh
 micbridge connect usb <usb-serial>   # or connect bt <device-id>
@@ -136,18 +144,24 @@ micbridge hid reject               # incoming calls only
 ```
 
 Use `--serial <device-id>` to target a particular connected board. The firmware
-keeps its existing VID/PID: ESP32-S3 `303A:4001`, StickS3 `303A:8456`.
+keeps its existing VID/PID: ESP32-S3 and ESP32-S31 `303A:4001`, StickS3 `303A:8456`,
+RP2040/Pico `CAFE:4030`.
 HID report ID remains **3**. Input bits 0/1/2 are Hook Switch, Phone Mute,
 and Drop; output bits 0/1/2 are Ring, Off-Hook, and Mute. Relative/absolute
-mute behavior continues to use the existing StickS3 implementation.
+mute behavior over USB continues to use the existing StickS3 implementation.
+Bluetooth HID uses relative mute reports.
+Classic ESP32 and ESP32-S31 also publish a primary Bluetooth Device Identification
+record with USB vendor ID source, VID `303A`, and PID `4001`, so host HID APIs can
+read their IDs. Hosts may cache the earlier identity; remove and pair the board
+again after upgrading from firmware that omitted this record.
 
 The control transport reads eight bytes through vendor request `0x50` on the
 existing USB data interface or BLE characteristic
-`83b90013-0c40-4b33-ae46-8a7b612bed12`: version `1`, flags (bit 0 USB HID
-connected and awake; bit 1 absolute mute mode), host LED bits, report ID `3`,
-then little-endian VID and PID. Writing one byte (`1` Mute, `2` Answer, `3`
-Reject) queues the existing HID action. BLE control requires the board's USB
-HID connection to a host; these controls do not emulate a Bluetooth headset.
+`83b90013-0c40-4b33-ae46-8a7b612bed12`: version `1`, flags (bit 0 selected HID
+connection ready; bit 1 absolute mute mode), host LED bits, report ID `3`,
+then little-endian board VID and PID. Writing one byte (`1` Mute, `2` Answer, `3`
+Reject) queues the HID action. USB and Bluetooth keep separate report state;
+disconnecting either connection clears its host LEDs and pending actions.
 
 ## Offline playback
 

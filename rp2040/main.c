@@ -12,6 +12,7 @@
 #include "name_storage.h"
 #include "offline_opus.h"
 #include "stream_opus.h"
+#include "sticks3_hid.h"
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
 #include "pico/unique_id.h"
@@ -85,7 +86,7 @@ bool usb_microphone_source_ready(audio_source_t source)
     return source == AUDIO_SOURCE_USB && !offline_selected && profile_change_at == 0;
 }
 
-static void schedule_profile(void)
+void usb_microphone_schedule_profile(void)
 {
     if (!profile_change_at) profile_change_at = time_us_64() + 100000;
 }
@@ -111,7 +112,7 @@ void audio_stream_set_connected(audio_source_t source, bool connected)
         if (was_online && offline_audio_format()) {
             stream_core_stop(&stream);
             offline_selected = true;
-            if (microphone_format != offline_audio_format()) schedule_profile();
+            if (microphone_format != offline_audio_format()) usb_microphone_schedule_profile();
         }
     }
 }
@@ -122,7 +123,7 @@ stream_result_t audio_stream_select_source(audio_source_t source)
     if (offline_selected) {
         offline_audio_pause();
         offline_selected = false;
-        if (microphone_format != configured_format) schedule_profile();
+        if (microphone_format != configured_format) usb_microphone_schedule_profile();
     }
     return STREAM_OK;
 }
@@ -134,7 +135,7 @@ void audio_stream_toggle_offline(void)
     if (!offline_selected) {
         stream_core_stop(&stream);
         offline_selected = true;
-        if (microphone_format != format) schedule_profile();
+        if (microphone_format != format) usb_microphone_schedule_profile();
     }
     offline_audio_toggle();
 }
@@ -162,7 +163,7 @@ stream_result_t audio_stream_command(audio_source_t source, uint8_t opcode, uint
             stream_core_stop(&stream);
             stream_core_set_format(&stream, argument);
             configured_format = argument;
-            schedule_profile();
+            usb_microphone_schedule_profile();
         }
         return STREAM_OK;
     }
@@ -209,7 +210,7 @@ static void render_packet(void)
     uint8_t *packet = stream.usb_active ? mic_packets[tail] : discard;
     if (offline_selected) {
         offline_audio_render(microphone_format, packet, size);
-        if (offline_audio_format() != microphone_format) schedule_profile();
+        if (offline_audio_format() != microphone_format) usb_microphone_schedule_profile();
     } else {
         stream_audio_render(&stream, packet, size);
     }
@@ -292,10 +293,12 @@ void tud_suspend_cb(bool remote_wakeup)
 void tud_resume_cb(void)
 {
     set_capture(mic_selected);
+    sticks3_hid_resume();
 }
 
 void tud_umount_cb(void)
 {
+    sticks3_hid_reset();
     mic_selected = false;
     set_capture(false);
     stream_core_stop(&stream);
@@ -304,6 +307,7 @@ void tud_umount_cb(void)
 
 void tud_mount_cb(void)
 {
+    sticks3_hid_reset();
     tud_sof_cb_enable(true);
 }
 
@@ -348,6 +352,7 @@ int main(void)
     gpio_put(PICO_DEFAULT_LED_PIN, false);
     gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
 #endif
+    sticks3_hid_init();
     if (!tusb_init()) panic("USB initialization failed");
 
     last_frame = time_us_64();
@@ -392,6 +397,7 @@ int main(void)
         if (profile_change_at && now >= profile_change_at) {
             if (microphone_format != 0) {
                 tud_disconnect();
+                sticks3_hid_reset();
                 usb_online = false;
                 mic_selected = false;
                 set_capture(false);
@@ -400,6 +406,7 @@ int main(void)
             } else {
                 microphone_format = offline_selected ? offline_audio_format() : configured_format;
                 profile_change_at = 0;
+                sticks3_hid_apply_mute_mode();
                 tud_connect();
             }
         }

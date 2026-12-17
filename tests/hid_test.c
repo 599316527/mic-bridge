@@ -1,5 +1,10 @@
 #include "sticks3_hid.h"
+#include "device_identity.h"
+#ifdef MICBRIDGE_RP2040
+#include "name_storage.h"
+#else
 #include "nvs.h"
+#endif
 #include "tusb.h"
 #include <assert.h>
 #include <stdio.h>
@@ -9,6 +14,16 @@ static bool mounted = true, suspended, ready = true;
 static uint8_t reports[32], report_count;
 static unsigned profile_changes;
 
+#if CONFIG_IDF_TARGET_ESP32S31
+static uint8_t mic_mode = DEVICE_MIC_MODE_USB;
+uint8_t device_mic_mode_active(void) { return mic_mode; }
+#endif
+
+#ifdef MICBRIDGE_RP2040
+static bool saved_mute_absolute;
+bool pico_hid_mute_absolute_load(void) { return saved_mute_absolute; }
+bool pico_hid_mute_absolute_store(bool absolute) { saved_mute_absolute = absolute; return true; }
+#else
 esp_err_t nvs_open(const char *name, int mode, nvs_handle_t *handle)
 { (void)name; (void)mode; *handle = 1; return ESP_OK; }
 esp_err_t nvs_get_u8(nvs_handle_t handle, const char *key, uint8_t *value)
@@ -16,6 +31,7 @@ esp_err_t nvs_get_u8(nvs_handle_t handle, const char *key, uint8_t *value)
 esp_err_t nvs_set_u8(nvs_handle_t handle, const char *key, uint8_t value)
 { (void)handle; (void)key; (void)value; return ESP_OK; }
 esp_err_t nvs_commit(nvs_handle_t handle) { (void)handle; return ESP_OK; }
+#endif
 void usb_microphone_schedule_profile(void) { profile_changes++; }
 bool tud_mounted(void) { return mounted; }
 bool tud_suspended(void) { return suspended; }
@@ -51,7 +67,8 @@ int main(void)
     sticks3_hid_init();
     uint8_t status[STICKS3_HID_STATUS_SIZE];
     sticks3_hid_status(status);
-    const uint8_t expected[] = {1, 1, 0, 3, 0x3a, 0x30, 0x01, 0x40};
+    const uint8_t expected[] = {1, 1, 0, 3, DEVICE_USB_VENDOR_ID & 0xff, DEVICE_USB_VENDOR_ID >> 8,
+        DEVICE_USB_PRODUCT_ID & 0xff, DEVICE_USB_PRODUCT_ID >> 8};
     assert(memcmp(status, expected, sizeof(expected)) == 0);
     assert(!sticks3_hid_control(0) && !sticks3_hid_control(4));
     assert(!sticks3_hid_control(STICKS3_HID_ANSWER));
@@ -117,5 +134,21 @@ int main(void)
     assert(!(status[1] & 1));
     reset();
     assert(sticks3_hid_leds() == 0);
+    suspended = false;
+    host_leds(STICKS3_HID_LED_RING | STICKS3_HID_LED_MUTE);
+    sticks3_hid_reset();
+    sticks3_hid_status(status);
+    assert(status[1] & 1);
+    assert(status[2] == 0);
+    assert(!sticks3_hid_control(STICKS3_HID_ANSWER));
+#if CONFIG_IDF_TARGET_ESP32S31
+    mic_mode = DEVICE_MIC_MODE_BT;
+    sticks3_hid_status(status);
+    assert(!(status[1] & 1));
+    assert(!sticks3_hid_control(STICKS3_HID_TOGGLE_MUTE));
+    mic_mode = DEVICE_MIC_MODE_USB | DEVICE_MIC_MODE_BT;
+    sticks3_hid_status(status);
+    assert(status[1] & 1);
+#endif
     puts("hid: host LED reports, call actions, mute modes, and disconnect passed");
 }

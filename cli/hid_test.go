@@ -1,9 +1,19 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type hidTestDevice struct {
@@ -90,5 +100,103 @@ func TestHIDCommandValidatesBeforeConnecting(t *testing.T) {
 		if err := cmd.Execute(); err == nil {
 			t.Fatalf("accepted invalid HID command %v", args)
 		}
+	}
+}
+
+func TestHIDWatchPrintsInitialStateAndChanges(t *testing.T) {
+	for _, asJSON := range []bool{false, true} {
+		name := "text"
+		if asJSON {
+			name = "json"
+		}
+		t.Run(name, func(t *testing.T) {
+			device := target{Transport: usb, ID: t.TempDir()}
+			lock, err := lockDaemon(device)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := lock.Close(); err != nil {
+					t.Error(err)
+				}
+				if err := os.Remove(lock.Name()); err != nil {
+					t.Error(err)
+				}
+			})
+			dir := filepath.Dir(lock.Name())
+			deviceFile := filepath.Join(dir, daemonKey(device)+".device")
+			if err := saveJSON(deviceFile, device); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.Remove(deviceFile); err != nil {
+					t.Error(err)
+				}
+			})
+			listener, err := listenDaemon(device)
+			if err != nil {
+				t.Fatal(err)
+			}
+			initial := hidStatus{Ready: true, ReportID: 3, VID: 0x303a, PID: 0x4001}
+			muted := initial
+			muted.Mute, muted.LEDs = true, 4
+			states := []hidStatus{initial, initial, muted, muted, initial}
+			var polls atomic.Int32
+			server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var q request
+				if err := json.NewDecoder(r.Body).Decode(&q); err != nil || q.Command != "hid" || q.HIDAction != "status" || q.ID != device.ID {
+					t.Error("invalid HID watch request", q, err)
+					http.Error(w, "invalid request", http.StatusBadRequest)
+					return
+				}
+				index := int(polls.Add(1) - 1)
+				reply := response{Error: "watch finished"}
+				if index < len(states) {
+					reply = response{HID: &states[index]}
+				}
+				if err := json.NewEncoder(w).Encode(reply); err != nil {
+					t.Error(err)
+				}
+			})}
+			go func() {
+				if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+					t.Error(err)
+				}
+			}()
+			t.Cleanup(func() {
+				if err := server.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			var output bytes.Buffer
+			cmd := hidCommand(&device.ID)
+			cmd.SilenceUsage = true
+			cmd.SetOut(&output)
+			cmd.SetErr(io.Discard)
+			args := []string{"--watch"}
+			if asJSON {
+				args = append(args, "--json")
+			}
+			cmd.SetArgs(args)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := cmd.ExecuteContext(ctx); err == nil || err.Error() != "watch finished" {
+				t.Fatal("watch did not propagate the daemon error", err)
+			}
+			lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+			if len(lines) != 3 || lines[0] != lines[2] {
+				t.Fatalf("expected initial, muted, and initial again; got %q", output.String())
+			}
+			for i, expected := range []hidStatus{initial, muted, initial} {
+				if asJSON {
+					var got hidStatus
+					if err := json.Unmarshal([]byte(lines[i]), &got); err != nil || got != expected {
+						t.Fatalf("state %d: %+v, error: %v", i, got, err)
+					}
+				} else if !strings.Contains(lines[i], "mute="+strconv.FormatBool(expected.Mute)+" ") {
+					t.Fatalf("state %d: %q", i, lines[i])
+				}
+			}
+		})
 	}
 }

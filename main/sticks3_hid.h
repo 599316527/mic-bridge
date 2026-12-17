@@ -23,6 +23,7 @@ bool sticks3_hid_set_mute_absolute(bool absolute);
 bool sticks3_hid_mute_absolute(void);
 void sticks3_hid_apply_mute_mode(void);
 void sticks3_hid_reset(void);
+void sticks3_hid_resume(void);
 uint8_t sticks3_hid_leds(void);
 void sticks3_hid_action(sticks3_hid_action_t action);
 sticks3_hid_action_t sticks3_hid_take_sent_call_action(void);

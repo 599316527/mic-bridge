@@ -288,6 +288,20 @@ bool tud_audio_set_itf_close_EP_cb(uint8_t rhport, const tusb_control_request_t 
     return true;
 }
 
+void tud_mount_cb(void)
+{
+#if CFG_TUD_HID
+    sticks3_hid_reset();
+#endif
+}
+
+void tud_resume_cb(void)
+{
+#if CFG_TUD_HID
+    sticks3_hid_resume();
+#endif
+}
+
 void tud_umount_cb(void)
 {
 #if CFG_TUD_HID

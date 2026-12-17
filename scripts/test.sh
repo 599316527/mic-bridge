@@ -3,7 +3,19 @@ set -eu
 project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 docker run --rm --mount "type=bind,src=$project_dir,dst=/project" -w /project \
     espressif/idf:v5.5.1 sh -c \
-    'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -DESP_PLATFORM -Itests/hid_stubs -Imain main/sticks3_hid.c tests/hid_test.c -o /tmp/hid-test && /tmp/hid-test &&
+    'set -e
+     for board in esp32s3 sticks3 esp32s31 pico; do
+         case "$board" in
+             esp32s3) hid_flags="-DESP_PLATFORM" ;;
+             sticks3) hid_flags="-DESP_PLATFORM -DCONFIG_MICBRIDGE_STICKS3=1" ;;
+             esp32s31) hid_flags="-DESP_PLATFORM -DCONFIG_IDF_TARGET_ESP32S31=1" ;;
+             pico) hid_flags="-DMICBRIDGE_RP2040 -Itests/pico_stubs -Irp2040" ;;
+         esac
+         cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined $hid_flags -Itests/hid_stubs -Imain main/telephony_hid.c main/sticks3_hid.c tests/hid_test.c -o /tmp/hid-test
+         /tmp/hid-test
+     done
+     cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -DESP_PLATFORM -DCONFIG_IDF_TARGET_ESP32=1 -DCONFIG_BT_HID_DEVICE_ENABLED=1 -Itests/bt_hid_stubs -Itests/hid_stubs -I"$IDF_PATH/components/bt/host/bluedroid/api/include/api" -Imain main/telephony_hid.c main/bt_hid.c tests/bt_hid_test.c -o /tmp/bt-hid-test && /tmp/bt-hid-test && /tmp/bt-hid-test identity-first && /tmp/bt-hid-test identity-failed &&
+     cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -DMICBRIDGE_RP2040 -Itests/pico_stubs -Imain main/device_name.c main/stream_core.c tests/pico_settings_test.c -o /tmp/pico-settings-test && /tmp/pico-settings-test &&
      cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain main/device_pairing.c tests/device_pairing_test.c -o /tmp/device-pairing-test && /tmp/device-pairing-test &&
      cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain main/stream_core.c tests/stream_core_test.c -o /tmp/stream-core-test && /tmp/stream-core-test &&
      cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain main/stream_core.c main/offline_audio.c tests/offline_audio_test.c -o /tmp/offline-audio-test && /tmp/offline-audio-test &&

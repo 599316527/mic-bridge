@@ -78,7 +78,7 @@ func (d *daemon) controlHID(action string) (hidStatus, error) {
 		return state, errors.New("HID action must be status, mute, answer, or reject")
 	}
 	if !state.Ready {
-		return state, errors.New("connect the device's USB HID to a host first")
+		return state, errors.New("connect the device's USB or Bluetooth HID to a host first")
 	}
 	if op != 1 && (!state.Ring || state.OffHook) {
 		return state, errors.New("answer and reject require an incoming call")
@@ -103,6 +103,7 @@ func hidCommand(selectedID *string) *cobra.Command {
 			if watch && action != "status" {
 				return errors.New("--watch is only available for HID status")
 			}
+			var previous *hidStatus
 			for {
 				ctx, cancel := context.WithTimeout(cmd.Context(), 15*time.Second)
 				reply, err := daemonRequest(ctx, request{Command: "hid", ID: *selectedID, HIDAction: action})
@@ -114,13 +115,16 @@ func hidCommand(selectedID *string) *cobra.Command {
 					return errHIDUnsupported
 				}
 				s := reply.HID
-				if asJSON {
-					if err := json.NewEncoder(cmd.OutOrStdout()).Encode(s); err != nil {
-						return err
+				if previous == nil || *s != *previous {
+					if asJSON {
+						if err := json.NewEncoder(cmd.OutOrStdout()).Encode(s); err != nil {
+							return err
+						}
+					} else {
+						cmd.Printf("ready=%t ring=%t off_hook=%t mute=%t mute_absolute=%t report_id=%d VID=%04X PID=%04X\n",
+							s.Ready, s.Ring, s.OffHook, s.Mute, s.AbsoluteMute, s.ReportID, s.VID, s.PID)
 					}
-				} else {
-					cmd.Printf("ready=%t ring=%t off_hook=%t mute=%t mute_absolute=%t report_id=%d VID=%04X PID=%04X\n",
-						s.Ready, s.Ring, s.OffHook, s.Mute, s.AbsoluteMute, s.ReportID, s.VID, s.PID)
+					previous = s
 				}
 				if !watch {
 					return nil
@@ -130,7 +134,7 @@ func hidCommand(selectedID *string) *cobra.Command {
 				}
 			}
 		}}
-	cmd.Flags().BoolVar(&watch, "watch", false, "Watch host HID state until interrupted")
+	cmd.Flags().BoolVar(&watch, "watch", false, "Print the initial HID state and subsequent changes until interrupted")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print HID status as JSON")
 	return cmd
 }

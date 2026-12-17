@@ -12,12 +12,14 @@
 #define NAME_STORAGE_ADDRESS (XIP_BASE + NAME_STORAGE_OFFSET)
 #define LEGACY_RECORD_MAGIC UINT32_C(0x4d424e31)
 #define SETTINGS_RECORD_MAGIC UINT32_C(0x4d424e32)
+#define HID_RECORD_MAGIC UINT32_C(0x4d424e33)
 
 typedef struct {
     uint32_t magic;
     uint32_t revision;
     char suffix[DEVICE_SUFFIX_MAX + 1];
     uint32_t format;
+    uint32_t mute_absolute;
     uint32_t checksum;
 } name_record_t;
 
@@ -46,8 +48,11 @@ static bool record_valid(const name_record_t *record)
     if (record->magic == LEGACY_RECORD_MAGIC) {
         return length && record->format == checksum(record, offsetof(name_record_t, format));
     }
-    return record->magic == SETTINGS_RECORD_MAGIC &&
-        (stream_core_valid_format(record->format) || stream_core_valid_sample_rate(record->format)) &&
+    if (!stream_core_valid_format(record->format) && !stream_core_valid_sample_rate(record->format)) return false;
+    if (record->magic == SETTINGS_RECORD_MAGIC) {
+        return record->mute_absolute == checksum(record, offsetof(name_record_t, mute_absolute));
+    }
+    return record->magic == HID_RECORD_MAGIC && record->mute_absolute <= 1 &&
         record->checksum == checksum(record, offsetof(name_record_t, checksum));
 }
 
@@ -72,11 +77,17 @@ bool device_name_load(char suffix[DEVICE_SUFFIX_MAX + 1])
 
 static uint32_t record_format(const name_record_t *record)
 {
-    if (!record || record->magic != SETTINGS_RECORD_MAGIC) return AUDIO_FORMAT(AUDIO_SAMPLE_RATE, 2);
+    if (!record || record->magic == LEGACY_RECORD_MAGIC) return AUDIO_FORMAT(AUDIO_SAMPLE_RATE, 2);
     return stream_core_valid_sample_rate(record->format) ? AUDIO_FORMAT(record->format, 2) : record->format;
 }
 
-static bool store_record(const name_record_t *current, const void *suffix, size_t length, uint32_t format)
+static bool record_mute_absolute(const name_record_t *record)
+{
+    return record && record->magic == HID_RECORD_MAGIC && record->mute_absolute == 1;
+}
+
+static bool store_record(const name_record_t *current, const void *suffix, size_t length, uint32_t format,
+                         bool mute_absolute)
 {
     const uint32_t offset = NAME_STORAGE_OFFSET +
         ((uintptr_t)current == NAME_STORAGE_ADDRESS ? FLASH_SECTOR_SIZE : 0);
@@ -84,10 +95,11 @@ static bool store_record(const name_record_t *current, const void *suffix, size_
         name_record_t record;
         uint8_t page[FLASH_PAGE_SIZE];
     } next = { .page = {0} };
-    next.record.magic = SETTINGS_RECORD_MAGIC;
+    next.record.magic = HID_RECORD_MAGIC;
     next.record.revision = current ? current->revision + 1 : 1;
     memcpy(next.record.suffix, suffix, length);
     next.record.format = format;
+    next.record.mute_absolute = mute_absolute;
     next.record.checksum = checksum(&next.record, offsetof(name_record_t, checksum));
     // Keep the previous record in the other sector until the new page is verified.
     multicore_lockout_start_blocking();
@@ -107,7 +119,7 @@ bool device_name_store(const uint8_t *value, size_t length)
     if (current && strlen(current->suffix) == length && memcmp(current->suffix, value, length) == 0) {
         return true;
     }
-    return store_record(current, value, length, record_format(current));
+    return store_record(current, value, length, record_format(current), record_mute_absolute(current));
 }
 
 uint32_t pico_format_load(void)
@@ -121,5 +133,19 @@ bool pico_format_store(uint32_t format)
     const name_record_t *current = current_record();
     if (record_format(current) == format) return true;
     const char *suffix = current ? current->suffix : "";
-    return store_record(current, suffix, strlen(suffix), format);
+    return store_record(current, suffix, strlen(suffix), format, record_mute_absolute(current));
+}
+
+bool pico_hid_mute_absolute_load(void)
+{
+    return record_mute_absolute(device_name_available() ? current_record() : NULL);
+}
+
+bool pico_hid_mute_absolute_store(bool absolute)
+{
+    if (!device_name_available()) return false;
+    const name_record_t *current = current_record();
+    if (record_mute_absolute(current) == absolute) return true;
+    const char *suffix = current ? current->suffix : "";
+    return store_record(current, suffix, strlen(suffix), record_format(current), absolute);
 }

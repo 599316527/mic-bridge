@@ -315,7 +315,7 @@ const en = {
     boardCaps: {
       esp32: { connection: "USB / Bluetooth / Offline", mic: "USB Mic", hid: "USB Telephony HID", hidControl: "HID controls are sent over USB or BLE." },
       "esp32-classic": { connection: "BLE", mic: "Bluetooth Mic", hid: "Bluetooth Telephony HID", hidControl: "HID controls are sent over BLE." },
-      esp32s31: { connection: "USB / Bluetooth / Offline", mic: "USB / Bluetooth Mic", hid: "USB + Bluetooth Telephony HID", hidControl: "USB control works in either mic mode; BLE control is available in USB mic mode." },
+      esp32s31: { connection: "USB / Bluetooth / Offline", mic: "USB / Bluetooth Mic", hid: "USB Telephony HID in both mic modes; Bluetooth Telephony HID in Bluetooth mic mode", hidControl: "USB control works in either mic mode; BLE control is available in USB mic mode." },
       sticks3: { connection: "USB / Bluetooth / Offline", mic: "USB Mic", hid: "USB Telephony HID", hidControl: "HID controls are sent over USB or BLE." },
       pico: { connection: "USB / Offline", mic: "USB Mic", hid: "USB Telephony HID", hidControl: "HID controls are sent over USB." },
     },
@@ -726,7 +726,7 @@ const zh: typeof en = {
     boardCaps: {
       esp32: { connection: "USB / 蓝牙 / 离线", mic: "USB 麦克风", hid: "USB Telephony HID", hidControl: "可通过 USB 或 BLE 发送 HID 控制。" },
       "esp32-classic": { connection: "BLE", mic: "蓝牙麦克风", hid: "Bluetooth Telephony HID", hidControl: "通过 BLE 发送 HID 控制。" },
-      esp32s31: { connection: "USB / 蓝牙 / 离线", mic: "USB / 蓝牙麦克风", hid: "USB + Bluetooth Telephony HID", hidControl: "两种麦克风模式均可通过 USB 控制；USB 麦克风模式还支持通过 BLE 控制。" },
+      esp32s31: { connection: "USB / 蓝牙 / 离线", mic: "USB / 蓝牙麦克风", hid: "两种麦克风模式均支持 USB Telephony HID；蓝牙麦克风模式还支持 Bluetooth Telephony HID", hidControl: "两种模式均可通过 USB 控制；USB 麦克风模式还支持通过 BLE 控制。" },
       sticks3: { connection: "USB / 蓝牙 / 离线", mic: "USB 麦克风", hid: "USB Telephony HID", hidControl: "可通过 USB 或 BLE 发送 HID 控制。" },
       pico: { connection: "USB / 离线", mic: "USB 麦克风", hid: "USB Telephony HID", hidControl: "通过 USB 发送 HID 控制。" },
     },

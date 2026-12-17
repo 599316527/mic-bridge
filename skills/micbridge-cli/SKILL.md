@@ -51,7 +51,7 @@ MicBridge 将电脑上的音频送到开发板，再从开发板的原生 USB �
 
 ## HID 麦克风控制
 
-ESP32-S3 和 StickS3 可通过 USB HID 控制通话麦克风。先用 USB 或 BLE 连接设备，再运行 `micbridge hid status` 查看主机报告的通话状态。可用 `micbridge hid status --watch --json` 持续查看状态，`micbridge hid mute` 切换静音，`micbridge hid answer` 接听来电，或 `micbridge hid reject` 拒绝来电。设备必须通过 USB 连接到支持 USB Telephony HID 的通话主机。
+ESP32-S3 和 StickS3 可通过 USB 或 BLE 控制通话麦克风；Classic ESP32 DevKit 使用 BLE，ESP32-S31 根据麦克风模式使用 USB 或 BLE，RP2040/Pico 使用 USB。先用对应链路连接设备，再运行 `micbridge hid status` 查看主机报告的通话状态。可用 `micbridge hid status --watch --json` 持续查看状态，`micbridge hid mute` 切换静音，`micbridge hid answer` 接听来电，或 `micbridge hid reject` 拒绝来电。主机必须支持所用链路上的 Telephony HID，并发送状态报告。
 
 ## 下载到设备
 

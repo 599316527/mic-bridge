@@ -40,8 +40,9 @@ Show track name, duration, reorder handle and the current track waveform. Put th
 
 The footer's flash button opens a dialog with a board selector and the selected
 firmware version. YD-ESP32-S3 shows its COM-port illustration, Maple ESP32-S31 Alef
-shows UART-port instructions, StickS3 shows download-mode instructions, and Pico
-shows BOOTSEL instructions. The dialog opens
+shows UART-port instructions, StickS3 shows download-mode instructions, Pico
+shows BOOTSEL instructions, and Classic ESP32 DevKit uses its cropped board photo.
+The dialog opens
 the browser's serial or USB picker and shows the current stage, progress, result,
 and retry action. Each board lists its Telephony HID interface and the connection
 used to send HID controls.

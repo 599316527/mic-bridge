@@ -32,6 +32,7 @@ const boardMeta: Record<FlashBoard, {
     versionOf: v => v?.version,
   },
   "esp32-classic": {
+    photoSrc: "/illustrations/board-esp32-classic.webp",
     name: () => messages.flash.esp32ClassicBoardOption,
     guide: () => messages.flash.esp32ClassicBoot,
     versionOf: v => v?.esp32?.version,

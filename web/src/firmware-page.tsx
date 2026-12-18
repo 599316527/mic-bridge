@@ -256,12 +256,6 @@ export function FirmwarePage({
           />
         </div>}
 
-        <div className="flex flex-wrap items-start justify-between gap-2 text-sm">
-          <span className="text-muted-foreground">HID</span>
-          <span className="min-w-0 text-right font-semibold leading-relaxed text-foreground">{messages.flash.boardCaps[board].hid}</span>
-        </div>
-        <p className="text-sm leading-relaxed text-muted-foreground">{messages.flash.boardCaps[board].hidControl}</p>
-
         <p className="text-sm font-medium leading-relaxed text-foreground/90">
           {supported ? meta.guide() : pico ? `${messages.flash.picoBootsel} ${messages.flash.picoBrowser}` : messages.flash.browser}
         </p>

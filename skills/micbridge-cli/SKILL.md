@@ -37,8 +37,8 @@ MicBridge 将电脑上的音频送到开发板，再从开发板的原生 USB �
 
 用 `micbridge configure --name desk --sample-rate 24000 --channels 1 --restart` 保存设备名称后缀、当前链路的麦克风格式并重启。也可分别使用 `rename`、`sample-rate`、`channels`、`restart`。
 
-`micbridge stream a.mp3 b.wav` 按顺序推流，加 `--loop` 循环。格式匹配的 PCM16 WAV 可直接推流，其他格式和格式转换需要 PATH 中的 FFmpeg。默认预加载 1 秒，短音频加载完即可开始。
-使用 `micbridge stream --compress a.mp3` 可通过 Opus 压缩推流，需要 v0.3.1 或更新的固件，以及支持 libopus 的 FFmpeg。`micbridge settings compression on` 可保存推流压缩偏好。
+推荐使用 Opus 压缩推流，以降低传输带宽，尤其适合 BLE 链路。`micbridge stream --compress a.mp3 b.wav` 按顺序推流，加 `--loop` 循环。默认预加载 1 秒，短音频加载完即可开始。
+Opus 推流需要 v0.3.1 或更新的固件，以及 PATH 中支持 libopus 的 FFmpeg。用 `micbridge settings compression on` 保存推流压缩偏好。使用 PCM 时，格式匹配的 PCM16 WAV 可直接推流，其他格式和格式转换需要 FFmpeg。
 
 用 `playlist add`、`playlist list`、`playlist move`、`playlist remove`、`playlist clear` 管理本地播放列表。`playlist play` 开始推流。`playlist preload` 先加载首个文件，之后在另一终端运行 `micbridge resume`。用 `settings loop on`、`settings auto-reconnect on`、`settings notifications off` 修改本地设置。推流断开通知显示在终端。
 
@@ -55,7 +55,7 @@ ESP32-S3 和 StickS3 可通过 USB 或 BLE 控制通话麦克风；Classic ESP32
 
 ## 下载到设备
 
-先连接设备并停止推流。`micbridge download --compress --store-filenames a.mp3 b.wav` 将音频编码为 Opus，并在设备上保留文件名。压缩需要 PATH 中的 FFmpeg，且支持 libopus。省略 `--compress` 时写入 PCM16。
+推荐使用 Opus 保存离线音频，以减少存储占用。先连接设备并停止推流。`micbridge download --compress --store-filenames a.mp3 b.wav` 将音频编码为 Opus，并在设备上保留文件名。压缩需要 PATH 中的 FFmpeg，且支持 libopus。省略 `--compress` 时写入 PCM16。
 
 离线播放默认使用设备当前的麦克风格式。用 `--sample-rate` 和 `--channels` 单独设置离线格式。用 `--manifest tracks.json` 指定每个文件的设置，JSON 数组内每项支持 `path`、`sampleRate`、`channels`、`compress`、`storeName`。
 

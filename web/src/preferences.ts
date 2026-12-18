@@ -23,7 +23,7 @@ export const playbackModes = ["none", "all", "single"] as const;
 export type PlaybackMode = typeof playbackModes[number];
 const schema = z.object({
   playbackMode: z.enum(playbackModes).default("none").catch("none"),
-  compress: z.boolean().default(false).catch(false),
+  compress: z.boolean().default(true).catch(true),
   autoReconnect: z.boolean().default(true).catch(true),
 });
 
@@ -32,12 +32,10 @@ const offlineFileSchema = z.object({
   sampleRate: z.number().refine(value => sampleRates.some(rate => rate === value)).optional().catch(undefined),
   channels: z.union([z.literal(1), z.literal(2)]).optional().catch(undefined),
   compress: z.boolean().optional().catch(undefined),
-  storeNames: z.boolean().optional().catch(undefined),
 });
 const offlineSchema = z.object({
   format: offlineFileSchema.pick({ sampleRate: true, channels: true }).optional().catch(undefined),
-  compress: z.boolean().catch(false),
-  storeNames: z.boolean().catch(false),
+  compress: z.boolean().catch(true),
   files: z.record(offlineFileSchema).catch({}),
 });
 

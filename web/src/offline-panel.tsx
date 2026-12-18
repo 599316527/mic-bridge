@@ -4,7 +4,6 @@ import { IconArrowBackUp, IconDownload, IconLoader2, IconPlus, IconTrash } from 
 import { sampleRates } from "./api";
 import { CodecOpusIcon, CodecPcmIcon } from "./codec-icons";
 import { GlassButton } from "./components/liquid-glass/glass-button";
-import { Switch } from "./components/liquid-glass/controls/Switch";
 import { Button } from "./components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./components/ui/tooltip";
 import type { Device } from "./devices";
@@ -12,7 +11,6 @@ import { feedback } from "./feedback";
 import { FileName } from "./file-name";
 import { formatDuration } from "./format";
 import { messages } from "./i18n";
-import { useDarkTheme } from "./lib/theme";
 import { opusBytes, opusSeconds, supportsOfflineOpus } from "./offline-opus";
 import { compressionFirmwareVersion, deleteFirmwareVersion, fileNameFirmwareVersion, fitAudio } from "./offline-transfer";
 import type { StorageSegment } from "./offline-transfer";
@@ -32,7 +30,7 @@ function audioSeconds(bytes: number, format: AudioFormat, compressed: boolean): 
 
 const storageTime = (seconds: number) => formatDuration(seconds).padStart(5, "0");
 
-type FileSettings = AudioFormat & { compress: boolean; storeNames: boolean };
+type FileSettings = AudioFormat & { compress: boolean };
 type FileOverrides = OfflinePreferences["files"];
 type PlannedTrack = { track: Track; settings: FileSettings; bytes: number; duration: number; partial: boolean };
 
@@ -40,15 +38,11 @@ function AudioSettingsCells({
   settings,
   disabled,
   compressionHint,
-  namesUnavailable,
-  dark,
   onChange,
 }: {
   settings?: FileSettings;
   disabled: boolean;
   compressionHint: string;
-  namesUnavailable: boolean;
-  dark: boolean;
   onChange: (changes: Partial<FileSettings>) => void;
 }) {
   const labels = messages.deviceDownload;
@@ -116,31 +110,6 @@ function AudioSettingsCells({
             <span>Opus</span>
           </button>
         </div>
-      </td>
-      <td title={namesUnavailable ? labels.storeNamesFirmware(fileNameFirmwareVersion) : undefined}>
-        {settings ? (
-          <Switch
-            size="sm"
-            theme={dark ? "dark" : "light"}
-            color={dark ? "#818cf8" : "#6366f1"}
-            label=""
-            checked={settings.storeNames}
-            disabled={disabled || namesUnavailable}
-            onChange={storeNames => onChange({ storeNames })}
-          />
-        ) : (
-          <select
-            aria-label={labels.storeNames}
-            className={selectClass}
-            value=""
-            disabled={disabled || namesUnavailable}
-            onChange={event => onChange({ storeNames: event.target.value === "on" })}
-          >
-            <option value="" disabled>{labels.storeNames}</option>
-            <option value="on">{labels.on}</option>
-            <option value="off">{labels.off}</option>
-          </select>
-        )}
       </td>
     </>
   );
@@ -231,7 +200,6 @@ export function OfflinePanel({
   readonly tracks: readonly Track[];
   readonly controlling: boolean;
 }) {
-  const dark = useDarkTheme();
   const labels = messages.deviceDownload;
   const [files, setFiles] = useState(tracks);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
@@ -267,7 +235,6 @@ export function OfflinePanel({
       sampleRate: custom?.sampleRate ?? defaultFormat.sampleRate,
       channels: custom?.channels ?? defaultFormat.channels,
       compress: compressionSupported && (custom?.compress ?? preferences.compress),
-      storeNames: canStoreNames && (custom?.storeNames ?? preferences.storeNames),
     };
   }
 
@@ -408,7 +375,7 @@ export function OfflinePanel({
       await player.syncDeviceAudio(
         device.id,
         queued.map(({ track, settings }) => ({
-          file: track.file, format: settings, compressed: settings.compress, storeNames: settings.storeNames,
+          file: track.file, format: settings, compressed: settings.compress, storeNames: canStoreNames,
         })),
         (staged, segment) => {
           if (segment) {
@@ -593,7 +560,6 @@ export function OfflinePanel({
               <col className="w-[96px]" />
               <col className="w-[92px]" />
               <col className="w-[152px]" />
-              <col className="w-[96px]" />
               <col className="w-12" />
             </colgroup>
             <thead>
@@ -605,8 +571,6 @@ export function OfflinePanel({
                   <AudioSettingsCells
                     disabled={busy || !selectedIds.length}
                     compressionHint={compressionHint}
-                    namesUnavailable={!canStoreNames}
-                    dark={dark}
                     onChange={changes => changeSettings(selectedIds, changes)}
                   />
                   <td />
@@ -629,7 +593,6 @@ export function OfflinePanel({
                 <th scope="col">{labels.sampleRate}</th>
                 <th scope="col">{labels.channels}</th>
                 <th scope="col" title={labels.compressionCodec}>{labels.compression}</th>
-                <th scope="col">{labels.storeNames}</th>
                 <th scope="col"><span className="sr-only">{messages.deleteAudio}</span></th>
               </tr>
             </thead>
@@ -680,7 +643,6 @@ export function OfflinePanel({
                         </span>
                       )}
                     </td>
-                    <td className="text-[13px]">{name ? labels.on : labels.off}</td>
                   </AudioRow>
                 );
               })}
@@ -720,8 +682,6 @@ export function OfflinePanel({
                       settings={settingsFor(track.id)}
                       disabled={busy}
                       compressionHint={compressionHint}
-                      namesUnavailable={!canStoreNames}
-                      dark={dark}
                       onChange={changes => changeSettings([track.id], changes)}
                     />
                   </AudioRow>

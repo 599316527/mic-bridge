@@ -133,6 +133,11 @@ export function FirmwarePage({
                 <div className="flex min-h-[2.5rem] items-center justify-between gap-2 px-0.5">
                   <span className="text-sm font-bold leading-snug tracking-tight text-foreground">
                     {item.name()}
+                    {id === "esp32-classic" && (
+                      <span className="ml-1.5 inline-block whitespace-nowrap rounded-full bg-amber-500/15 px-2 py-0.5 align-middle text-xs font-semibold text-amber-800 dark:text-amber-200">
+                        {messages.flash.notRecommended}
+                      </span>
+                    )}
                   </span>
                   <IconChevronRight
                     className="size-4 shrink-0 text-muted-foreground/70 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-[#007aff] dark:group-hover:text-[#38a1ff]"

@@ -58,6 +58,7 @@ HEADER_V, HEADER_LENGTH, HEADER_X = 1.714, 51.4, 12.7
 # IMG_0656: the lower (non-FPC) panel edge is 15 mm from the +Y PCB edge.
 # The FPC points toward the USB ports (-Y); only that edge gets an extra 1 mm.
 SCREEN_W, SCREEN_L, SCREEN_T = 17.58, 20.82, 1.50
+WINDOW_W = SCREEN_W + 2 * 0.30
 SCREEN_BOTTOM_INSET, SCREEN_FPC_SPACE = 15.0, 1.0
 SCREEN_Y = PCB_LENGTH / 2 - SCREEN_BOTTOM_INSET - SCREEN_L / 2
 WINDOW_Y = SCREEN_Y - SCREEN_FPC_SPACE / 2
@@ -87,9 +88,12 @@ def enclosure(with_pins=False, no_screen=False):
 
     # Both USB-C plugs, with room for moulded cable ends.
     for x in PORT_X:
-        shell -= Pos(x, -(CAV_L / 2), PORT_Z) * extrude(
+        opening = Pos(x, -(CAV_L / 2), PORT_Z) * extrude(
             Plane.XZ * RectangleRounded(12.0, 6.0, 1.0), 4.0, both=True
         )
+        # Keep 1.30 mm of roof above both USB openings, including the front wall.
+        opening -= box(x, -CAV_L / 2, roof - 1.30, 12.0, 8.0, roof + 1)
+        shell -= opening
     base = shell & box(0, 0, FLOOR - 1, 40, 80, SEAM)
     lid = shell & box(0, 0, SEAM, 40, 80, roof + 1)
 
@@ -141,7 +145,7 @@ def enclosure(with_pins=False, no_screen=False):
         )
 
     if not no_screen:
-        lid -= box(0, WINDOW_Y, roof_inside - 0.1, SCREEN_W, WINDOW_L, roof + 0.1)
+        lid -= box(0, WINDOW_Y, roof_inside - 0.1, WINDOW_W, WINDOW_L, roof + 0.1)
     if isinstance(base, Compound):
         base = base.unwrap()
     return base, lid
@@ -178,7 +182,7 @@ def check_fit(base, lid, dest, no_screen=False):
         screen = box(0, SCREEN_Y, MODULE_HEIGHT + SCREEN_ADHESIVE_T,
                      SCREEN_W, SCREEN_L, MODULE_HEIGHT + SCREEN_ADHESIVE_T + SCREEN_T)
         screen.label = "Screen panel"
-        window = box(0, WINDOW_Y, SEAM, SCREEN_W, WINDOW_L, ROOF + 0.1)
+        window = box(0, WINDOW_Y, SEAM, WINDOW_W, WINDOW_L, ROOF + 0.1)
         window.label = "Screen opening including FPC space"
         if abs(screen.bounding_box().max.Z - lid.bounding_box().max.Z) > 1e-6:
             raise ValueError("Screen face and lid face are not flush")
@@ -195,7 +199,7 @@ def check_fit(base, lid, dest, no_screen=False):
           "module clearance and measured switches"
           + ("" if no_screen else ", screen and FPC opening"))
     if not no_screen:
-        print(f"Window: {SCREEN_W:.2f} x {WINDOW_L:.2f} mm; panel bottom inset: "
+        print(f"Window: {WINDOW_W:.2f} x {WINDOW_L:.2f} mm; panel bottom inset: "
               f"{SCREEN_BOTTOM_INSET:.2f} mm; roof Z: {ROOF:.4f} mm; "
               f"roof thickness: {ROOF - ROOF_INSIDE:.2f} mm")
         print(f"Nominal flush fit assumes {SCREEN_ADHESIVE_T:.2f} mm mounting gap")

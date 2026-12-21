@@ -61,9 +61,28 @@ class ButtonFitTest(unittest.TestCase):
         self.assertEqual(len(windows), 1)
         w = windows[0]
         for actual, expected in zip(
-            (w.min.X, w.max.X, w.min.Y, w.max.Y), (-8.79, 8.79, -3.2285, 18.5915)
+            (w.min.X, w.max.X, w.min.Y, w.max.Y), (-9.09, 9.09, -3.2285, 18.5915)
         ):
             self.assertAlmostEqual(actual, expected, places=5)
+
+    def test_usb_openings_do_not_thin_roof(self):
+        for variant, roof_bottom in (("screen", 3.7383), ("no_screen", 4.5)):
+            lid = self.cases[variant][1]
+            for x in (-7.62, 7.62):
+                for y in (-32.0, -34.7):
+                    with self.subTest(variant=variant, port_x=x, roof_y=y):
+                        roof_probe = Pos(x, y, roof_bottom) * Box(
+                            10.0, 1.0, 1.3, align=(Align.CENTER, Align.CENTER, Align.MIN)
+                        )
+                        filled = lid & roof_probe
+                        self.assertAlmostEqual(sum(s.volume for s in filled.solids()),
+                                               roof_probe.volume, places=5)
+                        # The opening stays clear up to just below the 1.30 mm roof.
+                        port_probe = Pos(x, y, 2.4) * Box(
+                            10.0, 1.0, roof_bottom - 2.41,
+                            align=(Align.CENTER, Align.CENTER, Align.MIN)
+                        )
+                        self.assertIsNone(lid & port_probe)
 
     def test_closed_lid_retains_original_roof(self):
         lid = self.cases["no_screen"][1]

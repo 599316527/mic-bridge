@@ -11,9 +11,11 @@ models and their Python generators were generated with AI and have not been prin
   for printing. The base geometry is unchanged; use `Maple-ESP32-S31-Alef-case-base.stl`.
 - `Maple-ESP32-S31-Alef-case-lid-no-screen.stl`: lid without a screen opening,
   retaining the original Z=5.80 roof and sharing the corrected button positions and tips.
+  The roof above both USB openings is 1.30 thick, including the front wall; elsewhere
+  the original 1.60 roof thickness remains. The USB opening top is Z=4.50.
 - `Maple-ESP32-S31-Alef-case-no-screen.step`: assembled base and lid without a screen opening.
-- `Maple-ESP32-S31-Alef-case-screen.png`: dimensioned preview; the blue panel is a
-  reference and is not part of the printable enclosure.
+- `Maple-ESP32-S31-Alef-case-screen.png`: original dimensioned preview, before the
+  0.30 mm clearance on each side; the blue panel is a reference, not printable.
 - `maple-esp32s31-alef-case.py`: editable dimensions and `--check` fit verification.
 
 All dimensions are millimetres. The PCB top is Z=0, board centre is X=Y=0, USB is
@@ -27,14 +29,16 @@ and IMG_0658 photos; panel dimensions follow the user's 17.58 × 20.82 × 1.50 s
 | Panel X centre | 0 (centred across the PCB) |
 | Panel lower edge | Y=18.5915; 15.00 from the +Y PCB edge |
 | Panel upper / FPC edge | Y=-2.2285 (USB side) |
-| Through opening | 17.58 × 21.82; the extra 1.00 is only on the FPC side |
-| Opening X limits | -8.79 to +8.79 |
+| Through opening | 18.18 × 21.82; 0.30 clearance on each side and 1.00 on the FPC side |
+| Opening X limits | -9.09 to +9.09 |
 | Opening Y limits | -3.2285 to +18.5915 |
 | Module height | 3.5383, measured from the module STEP bounding box |
 | Assumed adhesive / mounting gap | 0.00, **not measured on the physical assembly** |
 | Screen face and lid outer surface | Z=5.0383 (previous lid surface: Z=5.80) |
 | Lid inner surface | Z=3.7383; 0.20 above the module |
 | Roof thickness | 1.30 |
+| Roof above both USB openings | Full 1.30 thickness through the front wall and cavity |
+| USB opening top | Z=3.7383; capped at the lid inner surface |
 | Overall enclosure | 31.740 wide × 70.983 long × 8.2383 high |
 
 The current files are a **nominal flush-fit version assuming direct contact with the
@@ -44,10 +48,10 @@ regenerate the files; the parameter represents the net mounting-height differenc
 including adhesive and any solder standoff. The dimensioned preview above describes
 the supplied zero-gap version and must also be updated if the height changes.
 
-The opening uses the requested nominal panel dimensions, with no added XY printing
-clearance. The panel drawing itself allows ±0.15 on its outside dimensions, so CAD
-contact does not establish that an as-printed opening will slide over or grip the real
-panel. The panel remains supported by its attachment to the module; no retaining lip
+The opening adds 0.30 mm printing clearance to each side of the nominal panel width.
+The panel drawing itself allows ±0.15 on its outside dimensions; physical fit still
+requires checking on the printed assembly. The panel remains supported by its
+attachment to the module; no retaining lip
 or glass snap fit was added. The 1 mm FPC allowance is geometric space, not a tested
 bend-radius guarantee.
 

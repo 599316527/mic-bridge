@@ -22,7 +22,7 @@
 
 #define MIC_QUEUE_PACKETS 8u
 
-static _Alignas(8) uint8_t audio_buffer[208 * 1024];
+static _Alignas(8) uint8_t audio_buffer[204 * 1024];
 static stream_core_t stream;
 static device_identity_t identity;
 static uint8_t mic_packets[MIC_QUEUE_PACKETS][AUDIO_MAX_PACKET_BYTES];

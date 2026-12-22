@@ -76,12 +76,18 @@ func TestHIDHostStateAndControl(t *testing.T) {
 	if _, err := d.controlHID("reject"); err != nil || l.actions[2] != 3 {
 		t.Fatal("reject (Drop) must be allowed during an active call", err)
 	}
+	if _, err := d.controlHID("on-hook"); err != nil || l.actions[3] != 9 {
+		t.Fatal("on-hook action (opcode 9) was not sent", err)
+	}
 	l.value[2] = 0
 	if _, err := d.controlHID("reject"); err == nil {
 		t.Fatal("reject must require an incoming or active call")
 	}
+	if _, err := d.controlHID("on-hook"); err != nil || l.actions[4] != 9 {
+		t.Fatal("on-hook must delegate hook_active check to firmware", err)
+	}
 	l.value[2] = 1
-	if _, err := d.controlHID("reject"); err != nil || l.actions[3] != 3 {
+	if _, err := d.controlHID("reject"); err != nil || l.actions[5] != 3 {
 		t.Fatal("reject action was not sent", err)
 	}
 	l.writeError = errors.New("HID transfer failed")

@@ -23,6 +23,7 @@ typedef enum {
     STICKS3_HID_BUTTON2 = 6,
     STICKS3_HID_BUTTON3 = 7,
     STICKS3_HID_BUTTON4 = 8,
+    STICKS3_HID_ON_HOOK = 9,
 } sticks3_hid_action_t;
 
 void sticks3_hid_init(void);

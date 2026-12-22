@@ -49,6 +49,7 @@ var hidActionOpcodes = map[string]byte{
 	"button2": 6,
 	"button3": 7,
 	"button4": 8,
+	"on-hook": 9,
 }
 
 func decodeHID(value []byte) (hidStatus, error) {
@@ -96,7 +97,7 @@ func (d *daemon) controlHID(action string) (hidStatus, error) {
 	}
 	op := hidActionOpcodes[action]
 	if op == 0 {
-		return state, errors.New("HID action must be status, mute, answer, reject, hangup, or button1..button4")
+		return state, errors.New("HID action must be status, mute, answer, reject, hangup, on-hook, or button1..button4")
 	}
 	if !state.Ready {
 		return state, errors.New("connect the device's USB or Bluetooth HID to a host first")
@@ -222,14 +223,14 @@ func (d *daemon) setHIDConfig(ctx context.Context, raw []byte) ([]byte, error) {
 
 func hidCommand(selectedID *string) *cobra.Command {
 	var watch, asJSON bool
-	cmd := &cobra.Command{Use: "hid [status|mute|answer|reject|hangup|button1..button4]", Short: "Read HID host state, press a microphone button, or configure HID definitions",
+	cmd := &cobra.Command{Use: "hid [status|mute|answer|reject|hangup|on-hook|button1..button4]", Short: "Read HID host state, press a microphone button, or configure HID definitions",
 		Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			action := "status"
 			if len(args) == 1 {
 				action = args[0]
 			}
 			if action != "status" && hidActionOpcodes[action] == 0 {
-				return errors.New("HID action must be status, mute, answer, reject, hangup, or button1..button4")
+				return errors.New("HID action must be status, mute, answer, reject, hangup, on-hook, or button1..button4")
 			}
 			if watch && action != "status" {
 				return errors.New("--watch is only available for HID status")

@@ -83,5 +83,6 @@ int hid_config_find_report(const hid_config_t *cfg, uint8_t direction, uint8_t r
 bool hid_config_uses_report_ids(const hid_config_t *cfg);
 uint8_t hid_config_primary_report_id(const hid_config_t *cfg);
 bool hid_config_mute_is_absolute(const hid_config_t *cfg);
+bool hid_config_hook_is_relative(const hid_config_t *cfg);
 uint8_t hid_config_report_byte_len(const hid_report_def_t *report);
 uint8_t hid_config_descriptor_tag(const uint8_t *desc, size_t len);

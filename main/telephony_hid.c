@@ -82,6 +82,7 @@ static hid_semantic_t action_semantic(uint8_t action)
     switch (action) {
     case STICKS3_HID_TOGGLE_MUTE: return HID_SEM_MUTE;
     case STICKS3_HID_ANSWER: return HID_SEM_HOOK;
+    case STICKS3_HID_ON_HOOK: return HID_SEM_HOOK;
     case STICKS3_HID_REJECT: return HID_SEM_DROP;
     case STICKS3_HID_HANGUP: return HID_SEM_HANGUP;
     case STICKS3_HID_BUTTON1: return HID_SEM_BUTTON1;
@@ -99,6 +100,12 @@ bool telephony_hid_can_control(const telephony_hid_t *hid, uint8_t action)
     if (hid_config_find_semantic(&hid->config, sem) < 0) return false;
     if (action == STICKS3_HID_ANSWER) {
         return (hid->leds & STICKS3_HID_LED_RING) && !(hid->leds & STICKS3_HID_LED_OFF_HOOK);
+    }
+    if (action == STICKS3_HID_ON_HOOK) {
+        if (hid_config_hook_is_relative(&hid->config)) {
+            return hid->hook_active || (hid->leds & STICKS3_HID_LED_OFF_HOOK) != 0;
+        }
+        return true;
     }
     if (action == STICKS3_HID_REJECT) {
         return (hid->leds & (STICKS3_HID_LED_RING | STICKS3_HID_LED_OFF_HOOK)) != 0;
@@ -196,6 +203,23 @@ void telephony_hid_service(telephony_hid_t *hid)
         return;
     }
 
+    if (action == STICKS3_HID_ON_HOOK) {
+        if (hid_config_hook_is_relative(&hid->config)) {
+            if (!hid->hook_active && !(hid->leds & STICKS3_HID_LED_OFF_HOOK)) return;
+            set_bit(report, f->bit_offset, true);
+            if (send_report(hid, f->report_idx, report)) {
+                hid->hook_active = false;
+            }
+            return;
+        }
+        // Absolute HookSwitch: always write 0 directly (never synthesize a fake 1).
+        set_bit(report, f->bit_offset, false);
+        if (send_report(hid, f->report_idx, report)) {
+            hid->hook_active = false;
+        }
+        return;
+    }
+
     if (action == STICKS3_HID_REJECT) {
         if (!(hid->leds & (STICKS3_HID_LED_RING | STICKS3_HID_LED_OFF_HOOK))) return;
         set_bit(report, f->bit_offset, true);
@@ -255,6 +279,10 @@ void telephony_hid_set_leds(telephony_hid_t *hid, uint8_t leds)
         hid->action_pending = false;
     }
     if (hid->pending_action == STICKS3_HID_REJECT && !(hid->leds & (STICKS3_HID_LED_RING | STICKS3_HID_LED_OFF_HOOK))) {
+        hid->action_pending = false;
+    }
+    if (call_ended && hid->pending_action == STICKS3_HID_ON_HOOK &&
+        hid_config_hook_is_relative(&hid->config)) {
         hid->action_pending = false;
     }
     // Keep Hook Switch asserted throughout the call. A new idle ring also rearms an unconfirmed answer.

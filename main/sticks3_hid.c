@@ -30,6 +30,8 @@ static uint8_t active_bcd_offset = 2;
 static atomic_uchar requested_flags;
 static atomic_uchar active_report_id = STICKS3_HID_REPORT_ID;
 static atomic_uint active_semantics_mask;
+static atomic_bool active_hook_relative;
+static atomic_bool hook_active;
 static atomic_uchar leds;
 static atomic_uchar sent_call_action;
 
@@ -88,15 +90,19 @@ static void call_action_sent(sticks3_hid_action_t action) { atomic_store(&sent_c
 // The TinyUSB task owns the active descriptor and the input report state.
 static telephony_hid_t input = {.ready = input_ready, .send = send_input, .sent = call_action_sent};
 
+static void sync_hook_active(void) { atomic_store(&hook_active, input.hook_active); }
+
 static void publish_active_config(const hid_config_t *cfg)
 {
     telephony_hid_set_config(&input, cfg);
+    sync_hook_active();
     active_descriptor_len = (uint16_t)hid_config_build_descriptor(&input.config, active_descriptor,
                                                                   sizeof(active_descriptor));
     active_bcd_offset = hid_config_is_default(&input.config) ? 2u :
         hid_config_descriptor_tag(active_descriptor, active_descriptor_len);
     atomic_store(&active_report_id, hid_config_primary_report_id(&input.config));
     atomic_store(&active_semantics_mask, semantics_mask(&input.config));
+    atomic_store(&active_hook_relative, hid_config_hook_is_relative(&input.config));
 }
 
 void sticks3_hid_init(void)
@@ -225,6 +231,7 @@ void sticks3_hid_reset(void)
 {
     atomic_store(&leds, 0);
     telephony_hid_reset(&input);
+    sync_hook_active();
     atomic_store(&sent_call_action, STICKS3_HID_NO_ACTION);
 }
 
@@ -255,6 +262,7 @@ static uint8_t action_to_semantic(uint8_t action)
     switch (action) {
     case STICKS3_HID_TOGGLE_MUTE: return HID_SEM_MUTE;
     case STICKS3_HID_ANSWER: return HID_SEM_HOOK;
+    case STICKS3_HID_ON_HOOK: return HID_SEM_HOOK;
     case STICKS3_HID_REJECT: return HID_SEM_DROP;
     case STICKS3_HID_HANGUP: return HID_SEM_HANGUP;
     case STICKS3_HID_BUTTON1: return HID_SEM_BUTTON1;
@@ -273,6 +281,8 @@ bool sticks3_hid_control(uint8_t action)
     const uint8_t state = sticks3_hid_leds();
     if (action == STICKS3_HID_ANSWER &&
         (!(state & STICKS3_HID_LED_RING) || (state & STICKS3_HID_LED_OFF_HOOK))) return false;
+    if (action == STICKS3_HID_ON_HOOK && atomic_load(&active_hook_relative) &&
+        !atomic_load(&hook_active) && !(state & STICKS3_HID_LED_OFF_HOOK)) return false;
     if (action == STICKS3_HID_REJECT &&
         !(state & (STICKS3_HID_LED_RING | STICKS3_HID_LED_OFF_HOOK))) return false;
     sticks3_hid_action((sticks3_hid_action_t)action);
@@ -288,6 +298,7 @@ static void queue_action(void *arg)
 {
     if (!device_usb_mic_enabled() || !tud_mounted()) return;
     telephony_hid_action(&input, (sticks3_hid_action_t)(uintptr_t)arg);
+    sync_hook_active();
 }
 
 void sticks3_hid_action(sticks3_hid_action_t action)
@@ -298,6 +309,7 @@ void sticks3_hid_action(sticks3_hid_action_t action)
 void sticks3_hid_resume(void)
 {
     telephony_hid_service(&input);
+    sync_hook_active();
 }
 
 uint16_t tud_hid_get_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_t type,
@@ -319,6 +331,7 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
         size--;
     }
     if (!telephony_hid_output_report(&input, report_id, buffer, size)) return;
+    sync_hook_active();
 #if CONFIG_IDF_TARGET_ESP32S31
     atomic_store(&leds, input.leds | LED_REPORT_RECEIVED);
 #else
@@ -332,6 +345,7 @@ void tud_hid_report_complete_cb(uint8_t instance, const uint8_t *report, uint16_
     (void)report;
     (void)size;
     telephony_hid_complete(&input);
+    sync_hook_active();
 }
 
 void tud_hid_report_failed_cb(uint8_t instance, hid_report_type_t type, const uint8_t *report, uint16_t size)
@@ -341,4 +355,5 @@ void tud_hid_report_failed_cb(uint8_t instance, hid_report_type_t type, const ui
     (void)size;
     if (type != HID_REPORT_TYPE_INPUT) return;
     telephony_hid_failed(&input);
+    sync_hook_active();
 }

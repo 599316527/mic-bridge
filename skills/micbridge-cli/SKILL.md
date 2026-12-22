@@ -57,7 +57,8 @@ ESP32-S3 和 StickS3 可通过 USB 或 BLE 控制通话麦克风；Classic ESP32
 
 - `micbridge hid status --watch --json`：持续查看主机状态（`ready`、`ring`、`off_hook`、`mute`、`mute_absolute`、`report_id`、`vid`、`pid`）。
 - `micbridge hid mute`：触发 `PhoneMute`（静音 Toggle）。
-- `micbridge hid answer`：触发 `HookSwitch`（仅来电响铃且未接通时可用）。
+- `micbridge hid answer`：触发 `HookSwitch` `0 -> 1`（仅来电响铃且未接通时可用）。
+- `micbridge hid on-hook`：关闭/挂断 `HookSwitch`（`Abs` 模式下直接发 `0`，不伪造 `1`；`Rel` 模式下仅 `hook` 已置位或 `OffHook = 1` 时发 `1 -> 0` 脉冲）。
 - `micbridge hid reject`：触发 `Drop`（来电响铃时拒接，通话中挂断）。
 - `micbridge hid hangup` / `micbridge hid button1`..`button4`：触发自定义定义里声明的 `ProgrammableButton` 或 `Button1`..`Button4`。
 

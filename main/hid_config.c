@@ -391,6 +391,12 @@ bool hid_config_mute_is_absolute(const hid_config_t *cfg)
     return idx >= 0 && (cfg->fields[idx].flags & HID_FLAG_RELATIVE) == 0;
 }
 
+bool hid_config_hook_is_relative(const hid_config_t *cfg)
+{
+    const int idx = hid_config_find_semantic(cfg, HID_SEM_HOOK);
+    return idx >= 0 && (cfg->fields[idx].flags & HID_FLAG_RELATIVE) != 0;
+}
+
 uint8_t hid_config_descriptor_tag(const uint8_t *desc, size_t len)
 {
     uint32_t hash = UINT32_C(2166136261);

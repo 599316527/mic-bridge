@@ -150,28 +150,32 @@ int main(int argc, char **argv)
     assert(report_count == 2 && reports[1].value == 0);
     complete();
     host_leds(1);
-    assert(bt_hid_control(2) && reports[2].value == 1);
+    assert(bt_hid_control(9) && reports[2].value == 0); // Abs HookSwitch writes 0 directly.
     complete();
-    assert(report_count == 3); // Hook Switch stays asserted after Answer.
+    assert(bt_hid_control(2) && reports[3].value == 1);
+    complete();
+    assert(report_count == 4); // Hook Switch stays asserted after Answer.
     host_leds(6);
     bt_hid_status(status);
     assert(status[2] == 6);
-    assert(bt_hid_control(3) && reports[3].value == 5); // Drop works in call while preserving Hook Switch.
+    assert(bt_hid_control(3) && reports[4].value == 5); // Drop works in call while preserving Hook Switch.
     complete();
-    assert(reports[4].value == 1);
+    assert(reports[5].value == 1);
     complete();
-    assert(bt_hid_control(1) && reports[5].value == 3);
+    assert(bt_hid_control(1) && reports[6].value == 3);
     complete();
-    assert(reports[6].value == 1);
+    assert(reports[7].value == 1);
     complete();
+    assert(bt_hid_control(9) && reports[8].value == 0); // On-hook transitions Hook Switch 1 -> 0.
+    complete();
+    assert(report_count == 9);
     host_leds(0);
-    assert(reports[7].value == 0);
-    complete();
+    assert(report_count == 9);
     assert(!bt_hid_control(3));
     host_leds(1);
-    assert(bt_hid_control(3) && reports[8].value == 4);
+    assert(bt_hid_control(3) && reports[9].value == 4);
     complete();
-    assert(reports[9].value == 0);
+    assert(reports[10].value == 0);
     complete();
 
     const unsigned before = report_count;

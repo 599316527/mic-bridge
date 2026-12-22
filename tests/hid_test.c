@@ -168,7 +168,7 @@ int main(void)
     const uint8_t expected[] = {1, 1, 0, 3, DEVICE_USB_VENDOR_ID & 0xff, DEVICE_USB_VENDOR_ID >> 8,
         DEVICE_USB_PRODUCT_ID & 0xff, DEVICE_USB_PRODUCT_ID >> 8};
     assert(memcmp(status, expected, sizeof(expected)) == 0);
-    assert(!sticks3_hid_control(0) && !sticks3_hid_control(9));
+    assert(!sticks3_hid_control(0) && !sticks3_hid_control(10));
     assert(!sticks3_hid_control(STICKS3_HID_ANSWER));
     assert(!sticks3_hid_control(STICKS3_HID_HANGUP));
     assert(!sticks3_hid_control(STICKS3_HID_BUTTON1));
@@ -210,6 +210,57 @@ int main(void)
     assert(reports[5].data[0] == 0); // Host ending the call releases Hook Switch.
     complete();
     assert(!sticks3_hid_control(STICKS3_HID_REJECT)); // Drop requires Ring or Off-Hook.
+
+    // Absolute HookSwitch: on-hook always writes 0 directly (never synthesizes a fake 1).
+    reset();
+    assert(sticks3_hid_control(STICKS3_HID_ON_HOOK));
+    assert(report_count == 1 && reports[0].data[0] == 0);
+    complete();
+    host_leds(STICKS3_HID_LED_RING);
+    assert(sticks3_hid_control(STICKS3_HID_ON_HOOK));
+    assert(report_count == 2 && reports[1].data[0] == 0);
+    complete();
+    assert(sticks3_hid_control(STICKS3_HID_ANSWER));
+    assert(report_count == 3 && reports[2].data[0] == 1);
+    complete();
+    host_leds(STICKS3_HID_LED_OFF_HOOK);
+    assert(sticks3_hid_control(STICKS3_HID_ON_HOOK));
+    assert(report_count == 4 && reports[3].data[0] == 0); // Real 1 -> 0 transition.
+    complete();
+    assert(report_count == 4); // Already at baseline 0; no extra report.
+    // Still Off-Hook with hook_active == false: Abs HookSwitch sends 0, never a fake 1.
+    assert(sticks3_hid_control(STICKS3_HID_ON_HOOK));
+    assert(report_count == 5 && reports[4].data[0] == 0);
+    complete();
+    // Also works right after answer even before host asserts Off-Hook LED.
+    reset();
+    host_leds(STICKS3_HID_LED_RING);
+    assert(sticks3_hid_control(STICKS3_HID_ANSWER));
+    complete();
+    assert(sticks3_hid_control(STICKS3_HID_ON_HOOK));
+    assert(report_count == 2 && reports[1].data[0] == 0);
+    complete();
+
+    // Relative HookSwitch: on-hook requires hook_active or Off-Hook and emits a 1 -> 0 pulse.
+    reset();
+    hid_config_t rel_hook_cfg = def_cfg;
+    rel_hook_cfg.fields[0].flags = 0x06;
+    uint8_t rel_encoded[HID_CONFIG_MAX_BYTES];
+    size_t rel_enc_len = hid_config_encode(&rel_hook_cfg, rel_encoded, sizeof(rel_encoded));
+    assert(rel_enc_len > 0 && sticks3_hid_write_config(rel_encoded, rel_enc_len));
+    sticks3_hid_apply_config();
+    assert(!sticks3_hid_control(STICKS3_HID_ON_HOOK));
+    host_leds(STICKS3_HID_LED_RING);
+    assert(!sticks3_hid_control(STICKS3_HID_ON_HOOK));
+    host_leds(STICKS3_HID_LED_OFF_HOOK);
+    assert(sticks3_hid_control(STICKS3_HID_ON_HOOK));
+    assert(report_count == 1 && reports[0].data[0] == 1);
+    complete();
+    assert(report_count == 2 && reports[1].data[0] == 0);
+    complete();
+    assert(sticks3_hid_write_config(NULL, 0));
+    sticks3_hid_apply_config();
+    profile_changes = 0;
 
     reset();
     host_leds(STICKS3_HID_LED_RING);

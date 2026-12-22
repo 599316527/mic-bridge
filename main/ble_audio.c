@@ -51,6 +51,7 @@ static const ble_uuid128_t pairing_config_uuid = AUDIO_UUID(16);
 static const ble_uuid128_t live_status_uuid = AUDIO_UUID(18);
 #if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_MICBRIDGE_STICKS3
 static const ble_uuid128_t hid_uuid = AUDIO_UUID(19);
+static const ble_uuid128_t hid_config_uuid = AUDIO_UUID(21);
 #endif
 #if CONFIG_MICBRIDGE_STICKS3
 static const ble_uuid128_t next_track_uuid = AUDIO_UUID(14);
@@ -317,6 +318,25 @@ static int access_hid(uint16_t connection, uint16_t handle,
     }
     return sticks3_hid_control(value[0]) ? 0 : BLE_ATT_ERR_UNLIKELY;
 }
+
+static int access_hid_config(uint16_t connection, uint16_t handle,
+                             struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    if (!device_pairing_authorized(connection)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+    (void)handle;
+    (void)arg;
+    uint8_t value[HID_CONFIG_MAX_BYTES];
+    if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+        const size_t length = sticks3_hid_read_config(value, sizeof(value));
+        if (length == 0) return BLE_ATT_ERR_UNLIKELY;
+        return os_mbuf_append(ctxt->om, value, length) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+    uint16_t length;
+    if (ble_hs_mbuf_to_flat(ctxt->om, value, sizeof(value), &length) != 0) {
+        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    }
+    return sticks3_hid_write_config(value, length) ? 0 : BLE_ATT_ERR_UNLIKELY;
+}
 #endif
 
 static const struct ble_gatt_svc_def services[] = {{
@@ -370,6 +390,9 @@ static const struct ble_gatt_svc_def services[] = {{
 #if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_MICBRIDGE_STICKS3
     }, {
         .uuid = &hid_uuid.u, .access_cb = access_hid,
+        .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE,
+    }, {
+        .uuid = &hid_config_uuid.u, .access_cb = access_hid_config,
         .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE,
 #endif
 #if CONFIG_MICBRIDGE_STICKS3

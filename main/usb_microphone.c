@@ -94,7 +94,7 @@ static void reconnect_profile(void *arg)
 {
     (void)arg;
 #if CFG_TUD_HID
-    sticks3_hid_apply_mute_mode();
+    sticks3_hid_apply_config();
 #endif
     update_profile();
     tud_connect();
@@ -114,7 +114,7 @@ static void apply_profile(void *arg)
     const uint32_t next = format << 2 | (uint32_t)source;
     bool hid_changed = false;
 #if CFG_TUD_HID
-    hid_changed = sticks3_hid_requested_mute_absolute() != sticks3_hid_mute_absolute();
+    hid_changed = sticks3_hid_config_pending();
 #endif
     if (!previous || (previous == next && !hid_changed)) return;
     if (!device_usb_mic_enabled()) {

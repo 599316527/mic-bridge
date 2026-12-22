@@ -3,9 +3,33 @@
 #include "esp_hidd_api.h"
 #include "esp_sdp_api.h"
 #include "freertos/semphr.h"
+#include "nvs.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+static uint8_t saved_nvs_cfg[HID_CONFIG_MAX_BYTES];
+static size_t saved_nvs_cfg_len;
+esp_err_t nvs_open(const char *name, int mode, nvs_handle_t *handle)
+{ (void)name; (void)mode; *handle = 1; return ESP_OK; }
+esp_err_t nvs_get_blob(nvs_handle_t handle, const char *key, void *out, size_t *length)
+{
+    (void)handle; (void)key;
+    if (saved_nvs_cfg_len == 0) return ESP_ERR_NVS_NOT_FOUND;
+    if (out && *length >= saved_nvs_cfg_len) memcpy(out, saved_nvs_cfg, saved_nvs_cfg_len);
+    *length = saved_nvs_cfg_len;
+    return ESP_OK;
+}
+esp_err_t nvs_set_blob(nvs_handle_t handle, const char *key, const void *value, size_t length)
+{
+    (void)handle; (void)key;
+    saved_nvs_cfg_len = length;
+    memcpy(saved_nvs_cfg, value, length);
+    return ESP_OK;
+}
+esp_err_t nvs_erase_key(nvs_handle_t handle, const char *key)
+{ (void)handle; (void)key; saved_nvs_cfg_len = 0; return ESP_OK; }
+esp_err_t nvs_commit(nvs_handle_t handle) { (void)handle; return ESP_OK; }
 
 static esp_hd_cb_t callback;
 static esp_sdp_cb_t sdp_callback;
@@ -131,18 +155,23 @@ int main(int argc, char **argv)
     assert(report_count == 3); // Hook Switch stays asserted after Answer.
     host_leds(6);
     bt_hid_status(status);
-    assert(status[2] == 6 && !bt_hid_control(3));
-    assert(bt_hid_control(1) && reports[3].value == 3);
+    assert(status[2] == 6);
+    assert(bt_hid_control(3) && reports[3].value == 5); // Drop works in call while preserving Hook Switch.
     complete();
     assert(reports[4].value == 1);
     complete();
+    assert(bt_hid_control(1) && reports[5].value == 3);
+    complete();
+    assert(reports[6].value == 1);
+    complete();
     host_leds(0);
-    assert(reports[5].value == 0);
-    complete();
-    host_leds(1);
-    assert(bt_hid_control(3) && reports[6].value == 4);
-    complete();
     assert(reports[7].value == 0);
+    complete();
+    assert(!bt_hid_control(3));
+    host_leds(1);
+    assert(bt_hid_control(3) && reports[8].value == 4);
+    complete();
+    assert(reports[9].value == 0);
     complete();
 
     const unsigned before = report_count;

@@ -1,20 +1,32 @@
-import { useEffect, useId, useState } from "react";
-import { IconChevronDown, IconDice, IconLoader2, IconRotateClockwise, IconX } from "@tabler/icons-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { IconDice, IconEdit, IconLoader2, IconRotateClockwise, IconX } from "@tabler/icons-react";
 import { sampleRates } from "./api";
 import { Checkbox } from "./components/liquid-glass/controls/Checkbox";
 import { GlassButton } from "./components/liquid-glass/glass-button";
-import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from "./components/liquid-glass/glass-button-group";
 import {
-  GlassDropdownMenu,
-  GlassDropdownMenuContent,
-  GlassDropdownMenuItem,
-  GlassDropdownMenuTrigger,
-} from "./components/liquid-glass/glass-dropdown-menu";
+  GlassDialog,
+  GlassDialogClose,
+  GlassDialogContent,
+  GlassDialogDescription,
+  GlassDialogFooter,
+  GlassDialogTitle,
+} from "./components/liquid-glass/glass-dialog";
 import { GlassSelect } from "./components/liquid-glass/glass-select";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput, InputGroupText } from "./components/ui/input-group";
 import { deviceNamePrefix, deviceSuffixMax, validDeviceSuffix } from "./device-name";
 import type { Device } from "./devices";
 import { feedback } from "./feedback";
+import {
+  buildHidReportDescriptor,
+  defaultHidConfig,
+  getHidPreset,
+  hidConfigToJson,
+  hidConfigsEqual,
+  hidPresetKeys,
+  matchHidPreset,
+  parseHidConfigJson,
+} from "./hid-config";
+import type { HidConfig } from "./hid-config";
 import { messages } from "./i18n";
 import { useDarkTheme } from "./lib/theme";
 import { randomPairingCode, validPairingCode } from "./pairing";
@@ -39,6 +51,11 @@ export function DeviceSettingsPanel({
   const [channels, setChannels] = useState<AudioChannels | undefined>(device.channels);
   const [micModeUsb, setMicModeUsb] = useState(device.micMode?.usb ?? true);
   const [micModeBluetooth, setMicModeBluetooth] = useState(device.micMode?.bluetooth ?? false);
+  const [hidDraftConfig, setHidDraftConfig] = useState<HidConfig | undefined>(device.hidConfig);
+  const [hidSelection, setHidSelection] = useState<string>(() => matchHidPreset(device.hidConfig));
+  const [hidEditorOpen, setHidEditorOpen] = useState(false);
+  const [hidJsonText, setHidJsonText] = useState(() => hidConfigToJson(device.hidConfig ?? defaultHidConfig(false)));
+  const hidRevertSelection = useRef<string | undefined>(undefined);
   const [saving, setSaving] = useState<"save" | "restart">();
   const [saved, setSaved] = useState(false);
   const [nameError, setNameError] = useState("");
@@ -54,6 +71,11 @@ export function DeviceSettingsPanel({
     setChannels(device.channels);
     setMicModeUsb(device.micMode?.usb ?? true);
     setMicModeBluetooth(device.micMode?.bluetooth ?? false);
+    setHidDraftConfig(device.hidConfig);
+    setHidSelection(matchHidPreset(device.hidConfig));
+    setHidJsonText(hidConfigToJson(device.hidConfig ?? defaultHidConfig(false)));
+    setHidEditorOpen(false);
+    hidRevertSelection.current = undefined;
     setComposingSuffix(undefined);
     setNameError("");
     setSaved(false);
@@ -64,6 +86,7 @@ export function DeviceSettingsPanel({
     device.sampleRate,
     device.channels,
     device.micMode,
+    device.hidConfig,
   ]);
 
   const edit = messages.deviceEdit;
@@ -92,22 +115,36 @@ export function DeviceSettingsPanel({
   const micModeHint = unavailable || (!supportsMicMode ? micModeLabels.unavailable : "");
   const micModeChanged = supportsMicMode && (micModeUsb !== device.micMode!.usb || micModeBluetooth !== device.micMode!.bluetooth);
   const micModeError = supportsMicMode && !micModeUsb && !micModeBluetooth ? micModeLabels.required : "";
+  const supportsHidConfig = !!device.supportsHidConfig;
+  const hidHint = unavailable || (!supportsHidConfig ? messages.hid.configUnavailable : rateBusy ? messages.hid.configBusy : "");
+  const hidChanged = supportsHidConfig && !!hidDraftConfig && !hidConfigsEqual(hidDraftConfig, device.hidConfig);
   const nameChanged = device.suffix !== undefined && suffix !== device.suffix;
+
+  const hidParseResult = useMemo(() => {
+    try {
+      const parsed = parseHidConfigJson(hidJsonText);
+      const descriptor = buildHidReportDescriptor(parsed);
+      return { config: parsed, descriptorBytes: descriptor.length, error: "" };
+    } catch (error) {
+      return { config: undefined, descriptorBytes: 0, error: error instanceof Error ? error.message : String(error) };
+    }
+  }, [hidJsonText]);
 
   const rateChanged = rate !== undefined && rate !== device.sampleRate;
   const channelsChanged = channels !== undefined && channels !== device.channels;
   const formatChanged = rateChanged || channelsChanged;
 
-  const hasChanges = nameChanged || formatChanged || pairingChanged || micModeChanged;
+  const hasChanges = nameChanged || formatChanged || pairingChanged || micModeChanged || hidChanged;
   const canSave = !saving && composingSuffix === undefined && hasChanges &&
     (!nameChanged || (!nameHint && !nameError && validDeviceSuffix(suffix))) &&
     (!rateChanged || !rateHint) &&
     (!channelsChanged || !channelsHint) &&
     (!pairingChanged || (!pairingHint && !pairingError)) &&
-    (!micModeChanged || (!micModeHint && !micModeError));
+    (!micModeChanged || (!micModeHint && !micModeError)) &&
+    (!hidChanged || !hidHint);
 
-  const canRestart = !saving && device.state === "online" && device.supportsRestart &&
-    (canSave || (saved && !hasChanges && !nameError && !micModeError && composingSuffix === undefined));
+  const canSaveAndRestart = !saving && device.state === "online" &&
+    (canSave || (saved && !hasChanges && device.supportsRestart && !nameError && !micModeError && composingSuffix === undefined));
 
   function resetAll(): void {
     setSuffix(device.suffix ?? "");
@@ -116,8 +153,55 @@ export function DeviceSettingsPanel({
     setChannels(device.channels);
     setMicModeUsb(device.micMode?.usb ?? true);
     setMicModeBluetooth(device.micMode?.bluetooth ?? false);
+    setHidDraftConfig(device.hidConfig);
+    setHidSelection(matchHidPreset(device.hidConfig));
+    setHidJsonText(hidConfigToJson(device.hidConfig ?? defaultHidConfig(false)));
+    setHidEditorOpen(false);
+    hidRevertSelection.current = undefined;
     setComposingSuffix(undefined);
     setNameError("");
+  }
+
+  function openHidEditor(revertTo?: string): void {
+    setHidJsonText(hidConfigToJson(hidDraftConfig ?? device.hidConfig ?? defaultHidConfig(false)));
+    hidRevertSelection.current = revertTo;
+    setHidEditorOpen(true);
+  }
+
+  function handleHidSelectionChange(value: string | null): void {
+    if (!value) return;
+    if (value === "custom") {
+      const previous = hidSelection;
+      setHidSelection("custom");
+      if (previous !== "custom") {
+        openHidEditor(previous);
+      }
+      return;
+    }
+    const preset = getHidPreset(value);
+    if (!preset) return;
+    setHidSelection(value);
+    setHidDraftConfig(preset);
+    setHidJsonText(hidConfigToJson(preset));
+    setSaved(false);
+  }
+
+  function handleHidDialogOpenChange(open: boolean): void {
+    setHidEditorOpen(open);
+    if (!open && hidRevertSelection.current !== undefined) {
+      setHidSelection(hidRevertSelection.current);
+      hidRevertSelection.current = undefined;
+    }
+  }
+
+  function applyHidJson(): void {
+    if (!hidParseResult.config) return;
+    const next = hidParseResult.config;
+    hidRevertSelection.current = undefined;
+    setHidDraftConfig(next);
+    setHidSelection(matchHidPreset(next));
+    setHidEditorOpen(false);
+    setSaved(false);
   }
 
   function updateSuffix(value: string): void {
@@ -130,9 +214,9 @@ export function DeviceSettingsPanel({
     setSaved(false);
   }
 
-  async function save(action: "save" | "restart"): Promise<void> {
-    if (action === "restart" ? !canRestart : !canSave) return;
-    setSaving(action);
+  async function save(): Promise<void> {
+    if (!canSaveAndRestart) return;
+    setSaving("restart");
     let fallback = rename.failed;
     let confirmation = "";
     try {
@@ -164,7 +248,15 @@ export function DeviceSettingsPanel({
         setSaved(true);
         confirmation ||= edit.saved;
       }
-      if (action === "restart") {
+      if (hidChanged && hidDraftConfig) {
+        fallback = messages.hid.configFailed;
+        await player.setDeviceHidConfig(device.id, hidDraftConfig);
+        setSaved(true);
+        confirmation = device.kind === "bluetooth"
+          ? messages.hid.configSavedBluetooth
+          : (confirmation || messages.hid.configSaved);
+      }
+      if (device.supportsRestart) {
         fallback = messages.deviceRestart.failed;
         if (await player.restartDevice(device.id)) {
           feedback.toast("success", edit.saved);
@@ -184,13 +276,18 @@ export function DeviceSettingsPanel({
     { value: "1", label: channelLabels.mono },
     { value: "2", label: channelLabels.stereo },
   ];
+  const hidOptions = [
+    ...hidPresetKeys.map(key => ({ value: key, label: messages.hid.configPresets[key] })),
+    { value: "custom", label: messages.hid.configCustomOption },
+  ];
 
   return (
+    <>
     <form
       className="flex flex-col gap-7"
       onSubmit={event => {
         event.preventDefault();
-        void save("save");
+        void save();
       }}
     >
       {unavailable && (
@@ -361,6 +458,37 @@ export function DeviceSettingsPanel({
           </fieldset>
         )}
 
+        {/* HID Definition Preset / Custom JSON */}
+        {device.supportsHid && (
+          <div className="flex flex-col gap-1.5 border-t border-border/60 pt-5">
+            <div className="flex flex-wrap items-end gap-2.5">
+              <div className="min-w-[220px] flex-1">
+                <GlassSelect
+                  label={messages.hid.configLabel}
+                  className="!w-full"
+                  disabled={!!saving || !!hidHint}
+                  value={hidSelection}
+                  onValueChange={handleHidSelectionChange}
+                  options={hidOptions}
+                />
+              </div>
+              {hidSelection === "custom" && (
+                <GlassButton
+                  type="button"
+                  size="lg"
+                  icon={<IconEdit aria-hidden="true" />}
+                  iconPosition="start"
+                  disabled={!!saving || !!hidHint}
+                  onClick={() => openHidEditor(undefined)}
+                >
+                  {messages.hid.configEdit}
+                </GlassButton>
+              )}
+            </div>
+            {hidHint && !unavailable && !saving && <p className="text-xs text-muted-foreground">{hidHint}</p>}
+          </div>
+        )}
+
         {/* Footer Save Actions */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-5">
           <span className="text-xs text-muted-foreground">
@@ -374,35 +502,59 @@ export function DeviceSettingsPanel({
               </GlassButton>
             )}
 
-            <GlassDropdownMenu>
-              <GlassButtonGroup size="lg" material="tinted" className="bg-[#007aff] text-white dark:bg-[#0a84ff]">
-                <GlassButtonGroupItem
-                  type="submit"
-                  disabled={!canSave}
-                  aria-busy={!!saving}
-                >
-                  {saving && <IconLoader2 className="animate-spin" aria-hidden="true" />}
-                  {rename.save}
-                </GlassButtonGroupItem>
-                <GlassButtonGroupSeparator />
-                <GlassDropdownMenuTrigger asChild>
-                  <GlassButtonGroupItem
-                    type="button"
-                    aria-label={edit.saveOptions}
-                    disabled={!canSave && !canRestart}
-                  >
-                    <IconChevronDown aria-hidden="true" />
-                  </GlassButtonGroupItem>
-                </GlassDropdownMenuTrigger>
-              </GlassButtonGroup>
-              <GlassDropdownMenuContent align="end">
-                <GlassDropdownMenuItem disabled={!canRestart} onSelect={() => void save("restart")}>
-                  {edit.saveAndRestart}
-                </GlassDropdownMenuItem>
-              </GlassDropdownMenuContent>
-            </GlassDropdownMenu>
+            <GlassButton
+              type="submit"
+              size="lg"
+              material="tinted"
+              className="bg-[#007aff] text-white dark:bg-[#0a84ff]"
+              disabled={!canSaveAndRestart}
+              aria-busy={!!saving}
+            >
+              {saving && <IconLoader2 className="animate-spin" aria-hidden="true" />}
+              {edit.saveAndRestart}
+            </GlassButton>
           </div>
         </div>
       </form>
+
+      <GlassDialog open={hidEditorOpen} onOpenChange={handleHidDialogOpenChange}>
+        <GlassDialogContent className="w-[min(40rem,calc(100%-2rem))] text-left">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <GlassDialogTitle>{messages.hid.configEditorTitle}</GlassDialogTitle>
+            {!hidParseResult.error && (
+              <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                {messages.hid.configDescriptorSize(hidParseResult.descriptorBytes)}
+              </span>
+            )}
+          </div>
+          <GlassDialogDescription>{messages.hid.configEditorDescription}</GlassDialogDescription>
+          <div className="flex min-h-0 flex-col gap-2">
+            <textarea
+              aria-label={messages.hid.configEditorTitle}
+              spellCheck={false}
+              value={hidJsonText}
+              onChange={event => setHidJsonText(event.currentTarget.value)}
+              className="h-72 w-full resize-y rounded-2xl border border-border/80 bg-background/80 p-3 font-mono text-xs leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-[#3291FF]"
+            />
+            {hidParseResult.error && (
+              <p className="text-xs text-destructive" role="alert">{hidParseResult.error}</p>
+            )}
+          </div>
+          <GlassDialogFooter>
+            <GlassDialogClose>{messages.hid.configCancel}</GlassDialogClose>
+            <GlassButton
+              type="button"
+              size="lg"
+              material="tinted"
+              className="bg-[#007aff] text-white dark:bg-[#0a84ff]"
+              disabled={!hidParseResult.config}
+              onClick={applyHidJson}
+            >
+              {messages.hid.configApply}
+            </GlassButton>
+          </GlassDialogFooter>
+        </GlassDialogContent>
+      </GlassDialog>
+    </>
   );
 }

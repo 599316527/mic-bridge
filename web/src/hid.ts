@@ -1,3 +1,5 @@
+import { hidConfigHasSemantic } from "./hid-config";
+import type { HidConfig } from "./hid-config";
 import { messages } from "./i18n";
 import { LocalizedError } from "./ui-error";
 
@@ -24,6 +26,8 @@ export type HidStatus = {
 export type HidControl = {
   readonly transports?: readonly HidTransport[];
   readonly read: () => Promise<HidStatus>;
+  readonly readConfig?: () => Promise<HidConfig | undefined>;
+  readonly writeConfig?: (config: HidConfig) => Promise<void>;
   readonly press: (action: HidAction, transport?: HidTransport) => Promise<void>;
   readonly selectTransport?: (transport: HidTransport) => Promise<HidStatus>;
 };
@@ -31,7 +35,7 @@ export type HidControl = {
 export function decodeHidStatus(view: DataView | undefined): HidStatus | undefined {
   if (!view) return undefined;
   if (view.byteLength !== 8 || view.getUint8(0) !== 1 || (view.getUint8(1) & ~3) ||
-      (view.getUint8(2) & ~7) || view.getUint8(3) !== 3) {
+      (view.getUint8(2) & ~7)) {
     throw new LocalizedError(messages.errors.protocolVersion);
   }
   const flags = view.getUint8(1);
@@ -57,6 +61,10 @@ export function decodeHidRoutes(view: DataView | undefined): HidStatus | undefin
     active: selected === usb ? "usb" : selected === bluetooth ? "bluetooth" : undefined } };
 }
 
-export function canPressHid(status: HidStatus | undefined, action: HidAction): boolean {
-  return !!status?.ready && (action === "mute" || (status.ring && !status.offHook));
+export function canPressHid(status: HidStatus | undefined, action: HidAction, config?: HidConfig): boolean {
+  if (!status?.ready) return false;
+  if (action === "mute") return config ? hidConfigHasSemantic(config, "mute") : true;
+  if (action === "answer") return status.ring && !status.offHook && (config ? hidConfigHasSemantic(config, "hook") : true);
+  if (action === "reject") return (status.ring || status.offHook) && (config ? hidConfigHasSemantic(config, "drop") : true);
+  return false;
 }

@@ -93,7 +93,7 @@ static void primary_action(sticks3_menu_t *menu, const sticks3_audio_view_t *aud
         case STICKS3_ROOT_ORIENTATION: menu->direction_locked = !menu->direction_locked; break;
         case STICKS3_ROOT_STORAGE: show_page(menu, STICKS3_MENU_STORAGE, 0, now); break;
         case STICKS3_ROOT_WAVEFORM: menu->waveform_speed = (menu->waveform_speed + 1) % STICKS3_WAVE_SPEED_COUNT; break;
-        case STICKS3_ROOT_HID: show_page(menu, STICKS3_MENU_HID, STICKS3_HID_MUTE_MODE, now); break;
+        case STICKS3_ROOT_HID: show_page(menu, STICKS3_MENU_HID, STICKS3_HID_RING_ALERT, now); break;
         case STICKS3_ROOT_HELP: show_page(menu, STICKS3_MENU_HELP, 0, now); break;
         case STICKS3_ROOT_ABOUT: show_page(menu, STICKS3_MENU_ABOUT, 0, now); break;
         }
@@ -103,8 +103,7 @@ static void primary_action(sticks3_menu_t *menu, const sticks3_audio_view_t *aud
         if (audio_stream_sticks3_select_track(menu->selected)) show_page(menu, STICKS3_MENU_CLOSED, 0, now);
         break;
     case STICKS3_MENU_HID:
-        if (menu->selected == STICKS3_HID_MUTE_MODE) menu->mute_absolute = !menu->mute_absolute;
-        else menu->ring_audible = !menu->ring_audible;
+        menu->ring_audible = !menu->ring_audible;
         break;
     case STICKS3_MENU_STORAGE:
     case STICKS3_MENU_ABOUT:

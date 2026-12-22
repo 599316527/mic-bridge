@@ -433,6 +433,7 @@ enum {
 #if CONFIG_IDF_TARGET_ESP32S31
     IDX_CHAR_HID_ROUTES,     IDX_VAL_HID_ROUTES,
 #endif
+    IDX_CHAR_HID_CONFIG,     IDX_VAL_HID_CONFIG,
 #endif
     IDX_COUNT,
 };
@@ -471,6 +472,7 @@ static const uint8_t uuid_hid[16]            = AUDIO_UUID_BYTES(0x13);
 #if CONFIG_IDF_TARGET_ESP32S31
 static const uint8_t uuid_hid_routes[16]     = AUDIO_UUID_BYTES(0x14);
 #endif
+static const uint8_t uuid_hid_config[16]     = AUDIO_UUID_BYTES(0x15);
 #endif
 
 #define DECL_CHAR(prop_ptr) \
@@ -524,6 +526,8 @@ static const esp_gatts_attr_db_t gatt_db[IDX_COUNT] = {
     [IDX_CHAR_HID_ROUTES]     = DECL_CHAR(&prop_rw),
     [IDX_VAL_HID_ROUTES]      = VAL_CHAR(uuid_hid_routes, ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, DEVICE_HID_ROUTES_SIZE),
 #endif
+    [IDX_CHAR_HID_CONFIG]     = DECL_CHAR(&prop_rw),
+    [IDX_VAL_HID_CONFIG]      = VAL_CHAR(uuid_hid_config, ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, HID_CONFIG_MAX_BYTES),
 #endif
 };
 
@@ -731,6 +735,12 @@ static void handle_gatts_read(esp_gatt_if_t gatts_if, const esp_ble_gatts_cb_par
             rsp.attr_value.len = DEVICE_HID_ROUTES_SIZE;
             break;
 #endif
+        case IDX_VAL_HID_CONFIG: {
+            const size_t cfg_len = device_hid_read_config(rsp.attr_value.value, sizeof(rsp.attr_value.value));
+            if (cfg_len == 0) status = ESP_GATT_ERROR;
+            else rsp.attr_value.len = (uint16_t)cfg_len;
+            break;
+        }
 #endif
         case IDX_VAL_LIVE_STATUS:
             audio_protocol_live_status(rsp.attr_value.value);
@@ -857,6 +867,10 @@ static void handle_gatts_write(esp_gatt_if_t gatts_if, const esp_ble_gatts_cb_pa
             else if (!device_hid_write_route(value, len)) status = ESP_GATT_ERROR;
             break;
 #endif
+        case IDX_VAL_HID_CONFIG:
+            if (len > HID_CONFIG_MAX_BYTES) status = ESP_GATT_INVALID_ATTR_LEN;
+            else if (!device_hid_write_config(value, len)) status = ESP_GATT_ERROR;
+            break;
 #endif
         default:
             status = ESP_GATT_WRITE_NOT_PERMIT;

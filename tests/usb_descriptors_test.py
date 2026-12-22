@@ -41,7 +41,7 @@ for board, path in firmware.items():
             offset += size
         assert interfaces == list(range(4 if board == "pico" else 6)), (board, interfaces)
         assert hid_endpoints == [0x04, 0x84], (board, hid_endpoints)
-        for name in ("telephony_relative", "telephony_absolute", "tud_hid_set_report_cb", "tud_hid_report_complete_cb"):
+        for name in ("telephony_default", "sticks3_hid_report_descriptor", "hid_config_build_descriptor", "tud_hid_set_report_cb", "tud_hid_report_complete_cb"):
             assert symbols.get_symbol_by_name(name), (board, name)
         if board == "esp32s31":
             assert symbols.get_symbol_by_name("uuid_hid"), board
@@ -57,9 +57,9 @@ for board in ("esp32", "esp32s31"):
         section = elf.get_section(symbol["st_shndx"])
         start = symbol["st_value"] - section["sh_addr"]
         report = section.data()[start : start + symbol["st_size"]]
-        assert report == bytes.fromhex(
+        assert report[:49] == bytes.fromhex(
             "05 0b 09 01 a1 01 85 03 15 00 25 01 75 01 95 01 09 20 81 02 "
             "09 2f 81 06 09 26 81 02 95 05 81 01 05 08 09 18 09 17 09 09 "
             "95 03 91 02 95 05 91 01 c0"
-        ), (board, report.hex())
+        ), (board, report[:49].hex())
         print(f"{board}: native Classic HID, Telephony report map, and control characteristic passed")

@@ -23,7 +23,7 @@ type bleLink struct {
 	store, segments                   *gatt.GattCharacteristic
 	restartControl, streamButton      *gatt.GattCharacteristic
 	nextTrackButton                   *gatt.GattCharacteristic
-	hid                               *gatt.GattCharacteristic
+	hid, hidConfig                    *gatt.GattCharacteristic
 	pairing, pairingConfig            *gatt.GattCharacteristic
 	ack                               *gatt.GattCharacteristic
 	acks                              bleAckQueue
@@ -147,6 +147,8 @@ func (l *bleLink) discover(ctx context.Context) error {
 			l.nextTrackButton = c
 		case bleHIDUUID:
 			l.hid = c
+		case bleHIDConfigUUID:
+			l.hidConfig = c
 		case blePairingUUID:
 			l.pairing = c
 		case blePairingConfigUUID:
@@ -230,7 +232,7 @@ func (l *bleLink) release() {
 		l.unsubscribe()
 	}
 	for _, c := range []*gatt.GattCharacteristic{l.state, l.firmware, l.control, l.audio, l.name,
-		l.audioProfile, l.audioChannels, l.pairing, l.pairingConfig, l.ack, l.store, l.segments, l.restartControl, l.streamButton, l.nextTrackButton, l.hid} {
+		l.audioProfile, l.audioChannels, l.pairing, l.pairingConfig, l.ack, l.store, l.segments, l.restartControl, l.streamButton, l.nextTrackButton, l.hid, l.hidConfig} {
 		if c != nil {
 			c.Release()
 		}
@@ -258,4 +260,19 @@ func (l *bleLink) writeHID(action byte) error {
 		return errHIDUnsupported
 	}
 	return writeBLE(l.hid, gatt.GattWriteOptionWriteWithResponse, []byte{action})
+}
+func (l *bleLink) readHIDConfig(buf []byte) (int, error) {
+	if l.hidConfig == nil {
+		return 0, nil
+	}
+	return readBLE(l.hidConfig, buf)
+}
+func (l *bleLink) writeHIDConfig(data []byte) error {
+	if l.hidConfig == nil {
+		return errHIDConfigUnsupported
+	}
+	if len(data) == 0 {
+		data = []byte{0}
+	}
+	return writeBLE(l.hidConfig, gatt.GattWriteOptionWriteWithResponse, data)
 }

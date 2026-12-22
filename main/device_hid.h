@@ -46,3 +46,29 @@ static inline bool device_hid_control(uint8_t action)
 #endif
 }
 #endif
+
+static inline size_t device_hid_read_config(uint8_t *out, size_t max_len)
+{
+#if !CONFIG_IDF_TARGET_ESP32
+    return sticks3_hid_read_config(out, max_len);
+#elif CONFIG_BT_HID_DEVICE_ENABLED
+    return bt_hid_read_config(out, max_len);
+#else
+    (void)out;
+    (void)max_len;
+    return 0;
+#endif
+}
+
+static inline bool device_hid_write_config(const uint8_t *data, size_t len)
+{
+#if !CONFIG_IDF_TARGET_ESP32
+    return sticks3_hid_write_config(data, len);
+#elif CONFIG_BT_HID_DEVICE_ENABLED
+    return bt_hid_write_config(data, len);
+#else
+    (void)data;
+    (void)len;
+    return false;
+#endif
+}

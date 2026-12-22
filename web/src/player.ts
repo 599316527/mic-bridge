@@ -41,6 +41,7 @@ let state: PlayerState = {
 const listeners = new Set<() => void>();
 const knownDeviceIds = new Set<string>();
 let restoration: Promise<void> | undefined;
+let usbRestored = false;
 let active: ReturnType<typeof createTrackStream> | undefined;
 let upcoming: { id: string; audio: ReturnType<typeof createTrackAudio> } | undefined;
 
@@ -320,6 +321,12 @@ export const player = {
     if (!state.entered && state.choosing === undefined) publish({ mode });
     return devices.add(kind, bundledVersion, false);
   },
+  restoreUsbDevices(bundledVersion: string) {
+    if (usbRestored || !state.autoReconnect) return Promise.resolve();
+    usbRestored = true;
+    devices.setAutoReconnect(state.autoReconnect);
+    return devices.restoreUsb(bundledVersion);
+  },
   ensurePlaylistRestored() {
     void ensureRestored().then(() => {
       if (!state.entered) publish({ entered: true });
@@ -362,6 +369,19 @@ export const player = {
   refreshDeviceStatus: devices.refreshLiveStatus,
   async readDeviceHid(id: string) {
     return devices.connection(id)?.hid?.read();
+  },
+  async readDeviceHidConfig(id: string) {
+    return devices.connection(id)?.hid?.readConfig?.();
+  },
+  async setDeviceHidConfig(id: string, config: Parameters<typeof devices.setHidConfig>[1]) {
+    if (state.controlling || active?.started()) throw new LocalizedError(messages.hid.configBusy);
+    publish({ controlling: true });
+    try {
+      await devices.setHidConfig(id, config);
+    } finally {
+      publish({ controlling: false });
+      preloadFirst();
+    }
   },
   async selectDeviceHidTransport(id: string, transport: HidTransport) {
     const selectTransport = devices.connection(id)?.hid?.selectTransport;

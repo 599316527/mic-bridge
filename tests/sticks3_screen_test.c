@@ -347,20 +347,20 @@ int main(void)
 
     sticks3_menu_t hid = {.page = STICKS3_MENU_HID};
     sticks3_screen_overlay(pixels, font, &view, &hid, 0);
-    uint16_t values[STICKS3_HID_SETTING_COUNT][16][32];
-    for (unsigned i = 0; i < STICKS3_HID_SETTING_COUNT; i++) {
+    uint16_t values[2][16][48];
+    for (unsigned i = 0; i < 2; i++) {
         for (unsigned y = 0; y < 16; y++) {
-            memcpy(values[i][y], pixels + (23 + 20 * i + y) * STICKS3_WIDTH + STICKS3_WIDTH - 32,
+            memcpy(values[i][y], pixels + (23 + 20 * i + y) * STICKS3_WIDTH + STICKS3_WIDTH - 48,
                    sizeof(values[i][y]));
         }
     }
-    hid.mute_absolute = true;
     hid.ring_audible = true;
+    hid.hid_custom = true;
     sticks3_screen_overlay(pixels, font, &view, &hid, 0);
-    for (unsigned i = 0; i < STICKS3_HID_SETTING_COUNT; i++) {
+    for (unsigned i = 0; i < 2; i++) {
         bool value_changed = false;
         for (unsigned y = 0; y < 16; y++) {
-            value_changed |= memcmp(values[i][y], pixels + (23 + 20 * i + y) * STICKS3_WIDTH + STICKS3_WIDTH - 32,
+            value_changed |= memcmp(values[i][y], pixels + (23 + 20 * i + y) * STICKS3_WIDTH + STICKS3_WIDTH - 48,
                                     sizeof(values[i][y])) != 0;
         }
         assert(value_changed);

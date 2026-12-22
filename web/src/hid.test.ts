@@ -1,5 +1,17 @@
 import { expect, test } from "bun:test";
 import { canPressHid, decodeHidStatus } from "./hid";
+import {
+  buildHidReportDescriptor,
+  decodeHidConfig,
+  defaultHidConfig,
+  encodeHidConfig,
+  formatDescriptorHex,
+  getHidPreset,
+  hidConfigToJson,
+  hidPresetKeys,
+  matchHidPreset,
+  parseHidConfigJson,
+} from "./hid-config";
 
 test("HID host reports drive Ring, Off-Hook, and Mute independently", () => {
   const bytes = Uint8Array.of(99, 1, 1, 0, 3, 0x3a, 0x30, 1, 0x40, 99);
@@ -17,9 +29,10 @@ test("HID host reports drive Ring, Off-Hook, and Mute independently", () => {
   state = decodeHidStatus(view)!;
   expect(state).toMatchObject({ ring: false, mute: true, offHook: true });
   expect(canPressHid(state, "answer")).toBe(false);
-  expect(canPressHid(state, "reject")).toBe(false);
+  expect(canPressHid(state, "reject")).toBe(true);
   view.setUint8(2, 7);
   expect(canPressHid(decodeHidStatus(view), "answer")).toBe(false);
+  expect(canPressHid(decodeHidStatus(view), "reject")).toBe(true);
   view.setUint8(1, 0);
   expect(canPressHid(decodeHidStatus(view), "mute")).toBe(false);
   expect(canPressHid(undefined, "mute")).toBe(false);
@@ -28,8 +41,59 @@ test("HID host reports drive Ring, Off-Hook, and Mute independently", () => {
 test("HID decoder rejects malformed or incompatible reports and tolerates unsupported firmware", () => {
   expect(decodeHidStatus(undefined)).toBeUndefined();
   for (const value of [[], [1], [2, 1, 0, 3, 0, 0, 0, 0], [1, 4, 0, 3, 0, 0, 0, 0],
-    [1, 1, 8, 3, 0, 0, 0, 0], [1, 1, 0, 2, 0, 0, 0, 0]]) {
+    [1, 1, 8, 3, 0, 0, 0, 0]]) {
     expect(() => decodeHidStatus(new DataView(Uint8Array.from(value).buffer))).toThrow();
+  }
+  expect(decodeHidStatus(new DataView(Uint8Array.of(1, 1, 0, 0, 0x3a, 0x30, 1, 0x40).buffer))?.reportId).toBe(0);
+});
+
+test("HID config encodes, decodes, builds standard descriptor, and lets Drop trigger in call", () => {
+  const def = defaultHidConfig(false);
+  const raw = encodeHidConfig(def);
+  const decoded = decodeHidConfig(new DataView(raw.buffer))!;
+  expect(decoded).toEqual(def);
+  expect(formatDescriptorHex(buildHidReportDescriptor(decoded))).toBe(
+    "05 0B 09 01 A1 01 85 03 15 00 25 01 75 01 95 01 09 20 81 02 " +
+    "09 2F 81 06 09 26 81 02 95 05 81 01 05 08 09 18 09 17 09 09 " +
+    "95 03 91 02 95 05 91 01 C0",
+  );
+  expect(JSON.parse(hidConfigToJson(decoded))).toMatchObject({
+    collection: ["0x0B", "0x01"],
+    input: { "3": ["HookSwitch", "PhoneMute", "Drop"] },
+    output: { "3": ["Ring", "OffHook", "Mute"] },
+  });
+
+  const inCall = { ready: true, absoluteMute: false, ring: false, offHook: true, mute: false, leds: 2, reportId: 3, vid: 0x303a, pid: 0x4001 };
+  const idle = { ...inCall, offHook: false, leds: 0 };
+  expect(canPressHid(idle, "reject", def)).toBe(false);
+  expect(canPressHid(inCall, "reject", def)).toBe(true);
+});
+
+test("all HID presets round-trip through JSON parsing and preset matching", () => {
+  for (const key of hidPresetKeys) {
+    const preset = getHidPreset(key)!;
+    const raw = encodeHidConfig(preset);
+    const decoded = decodeHidConfig(new DataView(raw.buffer))!;
+    expect(matchHidPreset(decoded)).toBe(key);
+    const reparsed = parseHidConfigJson(hidConfigToJson(decoded));
+    expect(matchHidPreset(reparsed)).toBe(key);
+    expect(encodeHidConfig(reparsed)).toEqual(raw);
+  }
+  const custom = parseHidConfigJson(JSON.stringify({
+    collection: ["0xFF01", "0x01"],
+    map: { PhoneMute: ["0xFF01", "0x05", "rel"], Ring: ["0xFF01", "0x10"] },
+    input: { "7": [null, "PhoneMute"] },
+    output: { "8": ["Ring"] },
+  }));
+  expect(matchHidPreset(custom)).toBe("custom");
+  for (const bad of [
+    "{not json",
+    `{"input": {"0": ["PhoneMute"], "3": ["Drop"]}}`,
+    `{"input": {"3": ["unknownUsage"]}}`,
+    `{"input": {"3": ["PhoneMute", "Phone Mute"]}}`,
+    `{"input": {"3": ["Ring"]}}`,
+  ]) {
+    expect(() => parseHidConfigJson(bad)).toThrow();
   }
 });
 

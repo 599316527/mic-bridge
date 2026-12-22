@@ -14,6 +14,7 @@ function camera() {
 
 test.each([0, 0.8, -0.7])("the model's three buttons can be picked after rotation by %s radians", rotation => {
   const model = createConferenceMicrophone();
+  expect(model.buttons).toHaveLength(3);
   model.group.rotation.y = rotation;
   model.group.updateMatrixWorld(true);
   const view = camera();
@@ -46,7 +47,6 @@ test("button picking respects the case hiding buttons when viewed from below", (
   }
 });
 
-
 test("the control panel and button layout form matching isosceles right triangles", () => {
   const model = createConferenceMicrophone();
   const positions = model.controlPanel.geometry.attributes.position!;
@@ -66,7 +66,7 @@ test("the control panel and button layout form matching isosceles right triangle
   }
 });
 
-test("call buttons keep their colors at rest and brighten with host call state", () => {
+test("call buttons keep their colors at rest and brighten during ring or active call", () => {
   const model = createConferenceMicrophone();
   const state = { ready: true, ring: false, offHook: false, mute: false, absoluteMute: false, leds: 0, reportId: 3, vid: 0x303a, pid: 0x4001 };
   const answer = model.buttons.find(button => button.action === "answer")!;
@@ -79,7 +79,8 @@ test("call buttons keep their colors at rest and brighten with host call state",
   expect(ringingGreen.g).toBeGreaterThan(idleGreen.g);
   expect(new T.Color(microphoneButtonColor(reject.action, { ...state, ring: true })).r).toBeGreaterThan(idleRed.r);
   expect(new T.Color(microphoneButtonColor(answer.action, { ...state, offHook: true })).g).toBeGreaterThan(idleGreen.g);
-  expect(microphoneButtonColor(reject.action, { ...state, offHook: true })).toBe(microphoneButtonColor(reject.action, state));
+  // Red Drop button is also bright/active during an active call (Off-Hook).
+  expect(new T.Color(microphoneButtonColor(reject.action, { ...state, offHook: true })).r).toBeGreaterThan(idleRed.r);
   const mute = model.buttons.find(button => button.action === "mute")!;
   const muted = new T.Color(microphoneButtonColor(mute.action, { ...state, mute: true }));
   expect(muted.r).toBeGreaterThan(muted.g);

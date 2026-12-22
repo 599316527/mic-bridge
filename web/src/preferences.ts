@@ -79,3 +79,28 @@ export function saveOfflinePreferences(preferences: OfflinePreferences): void {
     console.warn("Could not save MicBridge offline preferences", error);
   }
 }
+
+const usbDevicesKey = "micbridge:usb-devices";
+const savedUsbDeviceSchema = z.object({
+  vendorId: z.number().int().nonnegative(),
+  productId: z.number().int().nonnegative(),
+  serialNumber: z.string().min(1),
+});
+const savedUsbDevicesSchema = z.array(savedUsbDeviceSchema).catch([]);
+export type SavedUsbDevice = Readonly<z.infer<typeof savedUsbDeviceSchema>>;
+
+export function readSavedUsbDevices(): SavedUsbDevice[] {
+  try {
+    return savedUsbDevicesSchema.parse(JSON.parse(localStorage.getItem(usbDevicesKey) ?? "[]"));
+  } catch {
+    return [];
+  }
+}
+
+export function saveUsbDevices(devices: readonly SavedUsbDevice[]): void {
+  try {
+    localStorage.setItem(usbDevicesKey, JSON.stringify(devices));
+  } catch (error) {
+    console.warn("Could not save MicBridge USB devices", error);
+  }
+}

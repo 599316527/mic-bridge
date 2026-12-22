@@ -413,7 +413,7 @@ int main(void)
             } else {
                 microphone_format = offline_selected ? offline_audio_format() : configured_format;
                 profile_change_at = 0;
-                sticks3_hid_apply_mute_mode();
+                sticks3_hid_apply_config();
                 tud_connect();
             }
         }

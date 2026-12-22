@@ -14,14 +14,13 @@
 #define USB_HID_INTERFACES 1
 enum { USB_HID_INTERFACE = 3, USB_HID_OUT = 0x04, USB_HID_IN = 0x84, USB_HID_PACKET_BYTES = 8 };
 
-static const uint8_t telephony_relative[] = {TELEPHONY_HID_DESCRIPTOR(true)};
-static const uint8_t telephony_absolute[] = {TELEPHONY_HID_DESCRIPTOR(false)};
-_Static_assert(sizeof(telephony_relative) == sizeof(telephony_absolute), "HID report descriptor length mismatch");
+static const uint8_t telephony_default[] = {TELEPHONY_HID_DESCRIPTOR(true)};
 
 const uint8_t *tud_hid_descriptor_report_cb(uint8_t instance)
 {
     (void)instance;
-    return sticks3_hid_mute_absolute() ? telephony_absolute : telephony_relative;
+    uint16_t length = 0;
+    return sticks3_hid_report_descriptor(&length);
 }
 #else
 #define USB_HID_BYTES 0
@@ -74,7 +73,7 @@ static uint8_t configuration[] = {
     7, TUSB_DESC_ENDPOINT, USB_AUDIO_LINK_OUT, TUSB_XFER_BULK,
         U16_TO_U8S_LE(USB_AUDIO_LINK_MAX_PACKET), 0,
 #if CFG_TUD_HID
-    TUD_HID_INOUT_DESCRIPTOR(USB_HID_INTERFACE, 0, HID_ITF_PROTOCOL_NONE, sizeof(telephony_relative),
+    TUD_HID_INOUT_DESCRIPTOR(USB_HID_INTERFACE, 0, HID_ITF_PROTOCOL_NONE, sizeof(telephony_default),
                              USB_HID_OUT, USB_HID_IN, USB_HID_PACKET_BYTES, 5),
 #endif
 #ifdef ESP_PLATFORM
@@ -131,8 +130,8 @@ const uint8_t *tud_descriptor_device_cb(void)
     const uint16_t version = usb_microphone_channels() == 2 ? 0x0130 : 0x0120;
     device.bcdDevice = version + (source == AUDIO_SOURCE_SPEAKER ? 8 : 4 * source + rate_index);
 #if CFG_TUD_HID
-    // Use a new USB revision for numbered HID reports and keep Rel and Abs distinct.
-    device.bcdDevice += sticks3_hid_mute_absolute() ? 0x0240 : 0x0200;
+    // Keep 0x0200 for the default descriptor and vary the revision when custom HID definitions change.
+    device.bcdDevice += (uint16_t)sticks3_hid_descriptor_bcd_offset() << 8;
 #endif
 #if CONFIG_IDF_TARGET_ESP32S31
     if (!device_usb_mic_enabled()) {
@@ -172,6 +171,13 @@ static uint8_t *build_configuration(uint8_t *desc, uint8_t descriptor_type, bool
     const size_t vendor_ep_offset = TUD_CONFIG_DESC_LEN + MIC_DESCRIPTOR_BYTES + 9;
     desc[vendor_ep_offset + 4] = TU_U16_LOW(bulk_max_packet);
     desc[vendor_ep_offset + 5] = TU_U16_HIGH(bulk_max_packet);
+#if CFG_TUD_HID
+    uint16_t hid_desc_len = 0;
+    sticks3_hid_report_descriptor(&hid_desc_len);
+    const size_t hid_desc_offset = TUD_CONFIG_DESC_LEN + MIC_DESCRIPTOR_BYTES + 9 + 7 + 9;
+    desc[hid_desc_offset + 7] = TU_U16_LOW(hid_desc_len);
+    desc[hid_desc_offset + 8] = TU_U16_HIGH(hid_desc_len);
+#endif
 #ifdef ESP_PLATFORM
     const uint16_t speaker_packet_size = high_speed ? (AUDIO_SPEAKER_PACKET_BYTES / 8u) : AUDIO_SPEAKER_PACKET_BYTES;
     const size_t speaker_ep_offset = CONFIG_TOTAL_BYTES + SPEAKER_DESCRIPTOR_BYTES -

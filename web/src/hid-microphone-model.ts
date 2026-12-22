@@ -1,5 +1,7 @@
 import * as T from "three";
 import type { HidAction, HidStatus } from "./hid";
+import { hidConfigHasSemantic } from "./hid-config";
+import type { HidConfig } from "./hid-config";
 
 export function createConferenceMicrophone() {
   const group = new T.Group();
@@ -107,9 +109,16 @@ export function microphoneViewTarget(distance: number, aspect: number): T.Vector
   return new T.Vector3(0.1, 0.4, 0.05).lerp(new T.Vector3(0.65, 0.4, 0.5), zoom);
 }
 
-export function microphoneButtonColor(action: HidAction, state: HidStatus | undefined): number {
+export function microphoneButtonColor(action: HidAction, state: HidStatus | undefined, config?: HidConfig): number {
   const ringing = !!state?.ring && !state.offHook;
-  const active = action === "mute" ? !!state?.ready : action === "answer" ? ringing || !!state?.offHook : ringing;
+  const hasMute = !config || hidConfigHasSemantic(config, "mute");
+  const hasHook = !config || hidConfigHasSemantic(config, "hook");
+  const hasDrop = !config || hidConfigHasSemantic(config, "drop");
+  const active = action === "mute"
+    ? !!state?.ready && hasMute
+    : action === "answer"
+      ? (ringing || !!state?.offHook) && hasHook
+      : !!state?.ready && (ringing || !!state?.offHook) && hasDrop;
   const tint = action === "reject" || (action === "mute" && state?.mute) ? 0xff4966 : 0x39e58a;
   return active ? tint : new T.Color(tint).multiplyScalar(action === "mute" ? 0.36 : 0.12).getHex();
 }

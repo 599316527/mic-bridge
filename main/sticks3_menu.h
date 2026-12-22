@@ -12,7 +12,7 @@ enum { STICKS3_ROOT_SPEAKER, STICKS3_ROOT_VOLUME, STICKS3_ROOT_MIC_VOLUME, STICK
        STICKS3_ROOT_BATTERY, STICKS3_ROOT_ORIENTATION,
        STICKS3_ROOT_WAVEFORM, STICKS3_ROOT_STORAGE, STICKS3_ROOT_HID, STICKS3_ROOT_HELP, STICKS3_ROOT_ABOUT,
        STICKS3_ROOT_COUNT };
-enum { STICKS3_HID_MUTE_MODE, STICKS3_HID_RING_ALERT, STICKS3_HID_SETTING_COUNT };
+enum { STICKS3_HID_RING_ALERT, STICKS3_HID_SETTING_COUNT };
 enum { STICKS3_MENU_TRACK_ROWS = 5 };
 
 typedef struct {
@@ -29,7 +29,7 @@ typedef struct {
     int battery_percent;
     unsigned selected, root_selected, volume;
     bool speaker, shake_enabled, direction_locked;
-    bool mute_absolute, reject_call, ring_audible;
+    bool hid_custom, reject_call, ring_audible;
     uint8_t hid_leds;
     uint32_t selected_at, toast_at;
     const char *toast;

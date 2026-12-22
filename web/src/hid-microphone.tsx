@@ -2,18 +2,20 @@ import { useEffect, useRef } from "react";
 import { messages } from "./i18n";
 import { canPressHid } from "./hid";
 import type { HidAction, HidStatus } from "./hid";
+import type { HidConfig } from "./hid-config";
 
 type Props = {
   readonly status: HidStatus | undefined;
+  readonly config: HidConfig | undefined;
   readonly busy: boolean;
   readonly onPress: (action: HidAction) => void;
   readonly onError: (error: unknown) => void;
 };
 
-export function HidMicrophone({ status, busy, onPress, onError }: Props) {
+export function HidMicrophone({ status, config, busy, onPress, onError }: Props) {
   const host = useRef<HTMLDivElement>(null);
-  const current = useRef({ status, busy, onPress, onError });
-  current.current = { status, busy, onPress, onError };
+  const current = useRef({ status, config, busy, onPress, onError });
+  current.current = { status, config, busy, onPress, onError };
   const update = useRef<(() => void) | undefined>(undefined);
 
   useEffect(() => {
@@ -101,14 +103,14 @@ export function HidMicrophone({ status, busy, onPress, onError }: Props) {
       let frame: number | undefined;
       const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
       const draw = () => {
-        const state = current.current.status;
+        const { status: state, config: activeConfig } = current.current;
         const ringing = !!state?.ring && !state.offHook;
         const blink = updateMicrophoneLight(led, state, performance.now(), reduceMotion.matches);
         for (const button of buttons) {
           const icon = icons.find(icon => icon.action === button.action)!;
-          icon.material.color.setHex(microphoneButtonColor(button.action, state));
+          icon.material.color.setHex(microphoneButtonColor(button.action, state, activeConfig));
           icon.material.map = button.action === "mute" && state?.mute ? icon.mutedMap! : icon.map;
-          icon.material.opacity = button.action === "mute" ? 1 : blink;
+          icon.material.opacity = button.action === "mute" || !ringing ? 1 : blink;
         }
         for (const [i, wave] of waves.entries()) {
           const phase = (performance.now() / 1600 + i / 3) % 1;
@@ -167,7 +169,7 @@ export function HidMicrophone({ status, busy, onPress, onError }: Props) {
           return;
         }
         const action = pick(event);
-        renderer.domElement.style.cursor = action && !current.current.busy && canPressHid(current.current.status, action) ? "pointer" : "grab";
+        renderer.domElement.style.cursor = action && !current.current.busy && canPressHid(current.current.status, action, current.current.config) ? "pointer" : "grab";
       };
       const pointerUp = (event: PointerEvent) => {
         const press = down;
@@ -175,7 +177,7 @@ export function HidMicrophone({ status, busy, onPress, onError }: Props) {
         down = undefined;
         if (press.dragged || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 5 || current.current.busy) return;
         const action = pick(event);
-        if (action && canPressHid(current.current.status, action)) current.current.onPress(action);
+        if (action && canPressHid(current.current.status, action, current.current.config)) current.current.onPress(action);
       };
       const pointerCancel = () => { down = undefined; };
       renderer.domElement.addEventListener("pointerdown", pointerDown);
@@ -206,6 +208,6 @@ export function HidMicrophone({ status, busy, onPress, onError }: Props) {
     return () => { disposed = true; cleanup?.(); };
   }, []);
 
-  useEffect(() => update.current?.(), [status]);
+  useEffect(() => update.current?.(), [status, config]);
   return <div ref={host} role="img" aria-label={messages.hid.model} className="h-[250px] w-full touch-none cursor-grab active:cursor-grabbing" />;
 }

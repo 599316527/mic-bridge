@@ -24,7 +24,7 @@ const deviceSpy = spyOn(deviceModule, "createDevices").mockImplementation(update
   updateDevices = update;
   return {
     add: async () => {}, remove: async () => {}, rename: async () => {}, restart: async () => true,
-    setFormat: async () => {}, refreshLiveStatus: async () => {}, setPairingCode: async () => {}, setMicMode: async () => {}, reconnect: async () => {}, setAutoReconnect: () => {}, connection: () => link,
+    setFormat: async () => {}, refreshLiveStatus: async () => {}, setPairingCode: async () => {}, setMicMode: async () => {}, setHidConfig: async () => {}, restoreUsb: async () => {}, reconnect: async () => {}, setAutoReconnect: () => {}, connection: () => link,
   };
 });
 const readSpy = spyOn(storage, "readPlaylist").mockResolvedValue([]);
@@ -215,9 +215,10 @@ test.each([
 test("HID panel renders before the first host status is read", () => {
   const markup = renderToStaticMarkup(createElement(HidPanel, { devices: [hidDevice] }));
   expect(markup).toContain(messages.hid.model);
+  expect(markup).toContain(messages.hid.viewDefinition);
   expect(markup).not.toContain(messages.hid.waiting);
   expect(markup).not.toContain('role="status"');
-  expect(markup).not.toContain("<button");
+  expect(markup.match(/<button\b/g)).toHaveLength(1);
 });
 
 const dualHidDevice = { ...hidDevice, hidTransports: ["usb", "bluetooth"] as const };

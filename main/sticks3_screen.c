@@ -506,10 +506,10 @@ void sticks3_screen_overlay(uint16_t *pixels, const uint8_t *font, const sticks3
         break;
     case STICKS3_MENU_HID:
         text_width_or_draw(pixels, font, "HID设置", 2, 2, 1, TEXT);
-        menu_row(pixels, font, top, menu->selected == STICKS3_HID_MUTE_MODE,
-                 "HID Phone Mute", menu->mute_absolute ? "Abs" : "Rel", elapsed);
-        menu_row(pixels, font, top + line, menu->selected == STICKS3_HID_RING_ALERT,
+        menu_row(pixels, font, top, menu->selected == STICKS3_HID_RING_ALERT,
                  "来电提醒", menu->ring_audible ? "响铃" : "静音", elapsed);
+        menu_row(pixels, font, top + line, false,
+                 "HID定义", menu->hid_custom ? "自定义" : "标准", 0);
         break;
     case STICKS3_MENU_ABOUT: {
         text_width_or_draw(pixels, font, "关于", 2, 2, 1, TEXT);

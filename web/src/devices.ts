@@ -1,10 +1,13 @@
-import { chooseDevice, connect, DeviceSelectionCancelled, IncompatibleFirmware } from "./api";
+import { chooseDevice, connect, DeviceSelectionCancelled, IncompatibleFirmware, usbConnectionTarget } from "./api";
 import type { AudioConnection, ConnectionKind, ConnectionTarget, DeviceLiveStatus, MicMode } from "./api";
 import { deviceNamePrefix } from "./device-name";
 import { feedback } from "./feedback";
 import { messages } from "./i18n";
 import type { HidTransport } from "./hid";
+import { hidConfigsEqual } from "./hid-config";
+import type { HidConfig } from "./hid-config";
 import type { AudioChannels, AudioFormat, ExpectedAudioFormat } from "./pcm";
+import { readSavedUsbDevices, saveUsbDevices } from "./preferences";
 import { LocalizedError, localizedMessage } from "./ui-error";
 import { stopDevice } from "./upload";
 import { PairingError } from "./pairing";
@@ -19,6 +22,8 @@ export type Device = {
   readonly supportsChannels: boolean;
   readonly supportsStorage: boolean;
   readonly supportsHid?: boolean;
+  readonly supportsHidConfig?: boolean;
+  readonly hidConfig?: HidConfig | undefined;
   readonly hidTransports?: readonly HidTransport[] | undefined;
   readonly board: "esp32s3" | "pico";
   readonly state: "connecting" | "online" | "offline" | "restarting";
@@ -56,6 +61,41 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
   const closing = new Set<string>();
   let choosing: ConnectionKind | undefined;
   let autoReconnect = true;
+
+  const rememberUsb = (target: ConnectionTarget): void => {
+    if (target.kind !== "usb" || !target.device.serialNumber) return;
+    const saved = readSavedUsbDevices();
+    if (saved.some(d => d.vendorId === target.device.vendorId &&
+        d.productId === target.device.productId &&
+        d.serialNumber === target.device.serialNumber)) {
+      return;
+    }
+    saveUsbDevices([...saved, {
+      vendorId: target.device.vendorId,
+      productId: target.device.productId,
+      serialNumber: target.device.serialNumber,
+    }]);
+  };
+
+  const forgetUsb = (target: ConnectionTarget): void => {
+    if (target.kind !== "usb" || !target.device.serialNumber) return;
+    const saved = readSavedUsbDevices();
+    const next = saved.filter(d => !(d.vendorId === target.device.vendorId &&
+      d.productId === target.device.productId &&
+      d.serialNumber === target.device.serialNumber));
+    if (next.length !== saved.length) saveUsbDevices(next);
+  };
+
+  const makeEntry = (target: ConnectionTarget, bundledVersion: string): Entry => ({
+    target, bundledVersion, attempts: 0, timer: undefined, connection: undefined,
+    serial: target.kind === "usb" ? target.device.serialNumber?.toUpperCase() : undefined,
+    device: {
+      id: target.id, kind: target.kind, name: target.name, state: "offline", error: "",
+      suffix: undefined, board: target.kind === "usb" && target.device.vendorId === 0xcafe ? "pico" : "esp32s3",
+      firmwareVersion: undefined, sampleRate: undefined, channels: undefined,
+      supportsRestart: false, supportsSampleRate: false, supportsChannels: false, supportsStorage: false,
+    },
+  });
 
   const publish = (): void => update({
     devices: [...entries.values()].map(entry => entry.device), choosing,
@@ -116,6 +156,7 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
           await stopDevice(oldLink).catch(error => console.warn(error));
           await oldLink.close().catch(error => console.warn(error));
         }
+        forgetUsb(oldEntry.target);
         onReplaced?.(oldId, target.id);
         const switchedName = link.deviceName ? deviceNamePrefix + link.deviceName.suffix : entry.device.name;
         feedback.toast("info", messages.deviceSwitchedTransport(switchedName, entry.target.kind));
@@ -123,6 +164,7 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
       entry.serial = serial;
       entry.connection = link;
       cancelRetry(entry);
+      const hidConfig = await link.hid?.readConfig?.().catch(() => undefined);
       entry.device = {
         ...entry.device, state: "online", firmwareVersion: link.firmwareVersion, sampleRate: link.sampleRate,
         name: link.deviceName ? deviceNamePrefix + link.deviceName.suffix : entry.device.name,
@@ -132,10 +174,13 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
         supportsChannels: link.supportsChannels, channels: link.channels,
         supportsStorage: !!link.offline,
         supportsHid: !!link.hid,
+        supportsHidConfig: !!hidConfig && !!link.hid?.writeConfig,
+        hidConfig,
         hidTransports: link.hid?.transports,
         pairingCode: link.pairingCode, pairingRequest: 0,
         micMode: link.micMode,
       };
+      rememberUsb(target);
       publish();
     } catch (error) {
       const fallback = target.kind === "usb" ? messages.errors.usbConnectFailed : messages.errors.bluetoothConnectFailed;
@@ -208,18 +253,10 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
           await stopDevice(oldLink).catch(error => console.warn(error));
           await oldLink.close().catch(error => console.warn(error));
         }
+        forgetUsb(oldEntry.target);
         onReplaced?.(oldId, target.id);
       }
-      const entry: Entry = {
-        target, bundledVersion, attempts: 0, timer: undefined, connection: undefined,
-        serial: usbSerial,
-        device: {
-          id: target.id, kind, name: target.name, state: "offline", error: "",
-          suffix: undefined, board: target.kind === "usb" && target.device.vendorId === 0xcafe ? "pico" : "esp32s3",
-          firmwareVersion: undefined, sampleRate: undefined, channels: undefined,
-          supportsRestart: false, supportsSampleRate: false, supportsChannels: false, supportsStorage: false,
-        },
-      };
+      const entry = makeEntry(target, bundledVersion);
       entries.set(target.id, entry);
       await open(entry, false, false);
       if (switchedFrom && entries.get(target.id)?.device.state === "online") {
@@ -239,6 +276,7 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
     if (!entry || entry.device.state === "connecting" || entry.device.state === "restarting") return;
     cancelRetry(entry);
     entries.delete(id);
+    forgetUsb(entry.target);
     closing.add(id);
     const { connection } = entry;
     entry.connection = undefined;
@@ -369,8 +407,85 @@ export function createDevices(update: (state: DeviceState) => void, onLost: (dev
     return true;
   }
 
+  async function setHidConfig(id: string, config: HidConfig): Promise<void> {
+    const entry = entries.get(id);
+    const link = entry?.connection;
+    const hid = link?.hid;
+    if (!entry || !link || !hid?.writeConfig || !hid.readConfig) {
+      throw new LocalizedError(messages.hid.configUnavailable);
+    }
+    const previous = entry.device.hidConfig;
+    if (previous && hidConfigsEqual(previous, config)) return;
+    if (entry.target.kind === "bluetooth") {
+      await hid.writeConfig(config);
+      const saved = await hid.readConfig();
+      if (!saved || !hidConfigsEqual(saved, config)) {
+        throw new LocalizedError(messages.hid.configFailed);
+      }
+      if (entries.get(id) !== entry || entry.connection !== link) return;
+      entry.device = { ...entry.device, hidConfig: saved };
+      publish();
+      return;
+    }
+    entry.connection = undefined;
+    entry.device = { ...entry.device, state: "connecting", error: "" };
+    publish();
+    try {
+      await hid.writeConfig(config);
+    } catch (error) {
+      entry.connection = link;
+      entry.device = { ...entry.device, state: "online" };
+      try {
+        await link.readAudio();
+        publish();
+      } catch {
+        disconnect(entry, link);
+      }
+      throw error;
+    }
+    await link.close().catch(error => console.warn(error));
+    entry.device = { ...entry.device, state: "offline" };
+    // Wait for firmware's 100 ms delay + 300 ms USB disconnect/reconnect cycle.
+    await new Promise<void>(resolve => setTimeout(resolve, 450));
+    await open(entry, true, false, {
+      sampleRate: link.sampleRate,
+      ...(link.supportsChannels ? { channels: link.channels } : {}),
+    });
+    const refreshed = entries.get(id);
+    if (!refreshed || refreshed.device.state !== "online" || !refreshed.device.hidConfig ||
+        !hidConfigsEqual(refreshed.device.hidConfig, config)) {
+      throw new LocalizedError(refreshed?.device.error || messages.hid.configFailed);
+    }
+  }
+
+  async function restoreUsb(bundledVersion: string): Promise<void> {
+    if (!autoReconnect || typeof navigator === "undefined" || !navigator.usb?.getDevices) return;
+    const saved = readSavedUsbDevices();
+    if (saved.length === 0) return;
+    let authorized: USBDevice[];
+    try {
+      authorized = await navigator.usb.getDevices();
+    } catch (error) {
+      console.warn("Could not list authorized USB devices", error);
+      return;
+    }
+    const matches = authorized.filter(device =>
+      device.serialNumber &&
+      saved.some(s => s.vendorId === device.vendorId &&
+        s.productId === device.productId &&
+        s.serialNumber === device.serialNumber),
+    );
+    await Promise.all(matches.map(async device => {
+      const target = usbConnectionTarget(device);
+      if (!target || entries.has(target.id) || closing.has(target.id)) return;
+      const entry = makeEntry(target, bundledVersion);
+      entries.set(target.id, entry);
+      await open(entry, true, true);
+    }));
+  }
+
   return {
-    add, remove, rename, restart, setFormat, refreshLiveStatus, setPairingCode, setMicMode,
+    add, remove, rename, restart, setFormat, refreshLiveStatus, setPairingCode, setMicMode, setHidConfig, restoreUsb,
     connection: (id: string) => entries.get(id)?.connection,
     reconnect(id: string, pairingCode?: string) {
       const entry = entries.get(id);

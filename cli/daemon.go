@@ -32,11 +32,13 @@ type request struct {
 	Suffix      string          `json:"suffix,omitempty"`
 	Restart     bool            `json:"restart,omitempty"`
 	HIDAction   string          `json:"hid_action,omitempty"`
+	HIDConfig   []byte          `json:"hid_config,omitempty"`
 	PairingCode *string         `json:"pairing_code,omitempty"`
 }
 
 type response struct {
 	HID        *hidStatus      `json:"hid,omitempty"`
+	HIDConfig  []byte          `json:"hid_config,omitempty"`
 	Target     target          `json:"target"`
 	Firmware   string          `json:"firmware,omitempty"`
 	Status     audioStatus     `json:"status"`
@@ -164,6 +166,18 @@ func runDaemon(ctx context.Context, selected target) error {
 		} else if req.Command == "hid" {
 			hid, err := d.controlHID(req.HIDAction)
 			out.HID = &hid
+			if err != nil {
+				out.Error = err.Error()
+			}
+		} else if req.Command == "hid-config-get" {
+			cfg, err := d.getHIDConfig()
+			out.HIDConfig = cfg
+			if err != nil {
+				out.Error = err.Error()
+			}
+		} else if req.Command == "hid-config-set" {
+			cfg, err := d.setHIDConfig(r.Context(), req.HIDConfig)
+			out.HIDConfig = cfg
 			if err != nil {
 				out.Error = err.Error()
 			}

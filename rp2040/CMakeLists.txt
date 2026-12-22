@@ -25,6 +25,7 @@ add_executable(micbridge_rp2040
     ../main/usb_descriptors.c
     ../main/usb_audio_link.c
     ../main/sticks3_hid.c
+    ../main/hid_config.c
     ../main/telephony_hid.c
 )
 set_target_properties(micbridge_rp2040 PROPERTIES LINKER_LANGUAGE C)

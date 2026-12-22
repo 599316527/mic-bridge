@@ -30,6 +30,7 @@
 #define USB_DEVICE_LIVE_STATUS_REQUEST 0x4f
 #define USB_DEVICE_HID_REQUEST 0x50
 #define USB_DEVICE_HID_ROUTES_REQUEST 0x51
+#define USB_DEVICE_HID_CONFIG_REQUEST 0x52
 #define USB_AUDIO_HEADER_SIZE 12
 
 static stream_result_t last_result;
@@ -254,6 +255,22 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, const tusb_contro
         if (request->bmRequestType != 0x41 || request->wLength != 1) return false;
         if (stage == CONTROL_STAGE_SETUP) return tud_control_xfer(rhport, request, hid, 1);
         return stage != CONTROL_STAGE_DATA || device_hid_control(hid[0]);
+    }
+    case USB_DEVICE_HID_CONFIG_REQUEST: {
+        static uint8_t hid_cfg[HID_CONFIG_MAX_BYTES];
+        if (request->wIndex != link_itf || request->wValue != 0) return false;
+        if (request->bmRequestType == 0xc1) {
+            if (stage != CONTROL_STAGE_SETUP) return true;
+            const size_t length = device_hid_read_config(hid_cfg, sizeof(hid_cfg));
+            return length > 0 && tud_control_xfer(rhport, request, hid_cfg, (uint16_t)length);
+        }
+        if (request->bmRequestType != 0x41 || request->wLength > sizeof(hid_cfg)) return false;
+        if (request->wLength == 0) {
+            if (stage == CONTROL_STAGE_SETUP) return device_hid_write_config(NULL, 0) && tud_control_status(rhport, request);
+            return true;
+        }
+        if (stage == CONTROL_STAGE_SETUP) return tud_control_xfer(rhport, request, hid_cfg, request->wLength);
+        return stage != CONTROL_STAGE_DATA || device_hid_write_config(hid_cfg, request->wLength);
     }
 #if CONFIG_IDF_TARGET_ESP32S31 && CONFIG_BT_HID_DEVICE_ENABLED
     case USB_DEVICE_HID_ROUTES_REQUEST: {

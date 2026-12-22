@@ -260,21 +260,15 @@ int main(void)
         call.page = STICKS3_MENU_ROOT;
         call.selected = hid_row;
         sticks3_menu_update(&call, &audio, STICKS3_PRIMARY, now);
-        assert(call.page == STICKS3_MENU_HID && call.selected == STICKS3_HID_MUTE_MODE);
-        assert(!call.mute_absolute && !call.ring_audible);
+        assert(call.page == STICKS3_MENU_HID && call.selected == STICKS3_HID_RING_ALERT);
+        assert(!call.ring_audible);
         sticks3_menu_update(&call, &audio, STICKS3_PRIMARY, now + 100);
-        assert(call.mute_absolute && !call.ring_audible);
+        assert(call.ring_audible);
         sticks3_menu_update(&call, &audio, STICKS3_PRIMARY, now + 200);
-        assert(!call.mute_absolute);
+        assert(!call.ring_audible);
         sticks3_menu_update(&call, &audio, STICKS3_SIDE_SINGLE, now + 300);
         assert(call.selected == STICKS3_HID_RING_ALERT);
-        sticks3_menu_update(&call, &audio, STICKS3_PRIMARY, now + 400);
-        assert(call.ring_audible && !call.mute_absolute);
-        sticks3_menu_update(&call, &audio, STICKS3_PRIMARY, now + 500);
-        assert(!call.ring_audible);
-        sticks3_menu_update(&call, &audio, STICKS3_SIDE_SINGLE, now + 600);
-        assert(call.selected == STICKS3_HID_MUTE_MODE);
-        sticks3_menu_update(&call, &audio, STICKS3_SIDE_LONG, now + 700);
+        sticks3_menu_update(&call, &audio, STICKS3_SIDE_LONG, now + 400);
         assert(call.page == STICKS3_MENU_ROOT && call.selected == hid_row);
     }
     assert(hid_requests == 3);

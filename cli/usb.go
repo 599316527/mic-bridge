@@ -97,3 +97,13 @@ func (l *usbLink) writeHID(action byte) error {
 	}
 	return err
 }
+
+func (l *usbLink) readHIDConfig(buf []byte) (int, error) { return l.readOptional(0x52, buf) }
+
+func (l *usbLink) writeHIDConfig(data []byte) error {
+	n, err := l.control(0x41, 0x52, data)
+	if err == nil && n != len(data) {
+		return fmt.Errorf("short USB HID config write: %d of %d bytes", n, len(data))
+	}
+	return err
+}

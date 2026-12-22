@@ -9,7 +9,7 @@ endif()
 
 set(main_srcs "main.c" "stream_core.c" "stream_opus.c" "audio_stream.c"
               "audio_protocol.c" "device_identity.c" "device_name.c" "device_pairing.c"
-              "offline_opus.c" "telephony_hid.c")
+              "offline_opus.c" "hid_config.c" "telephony_hid.c")
 if(NOT IDF_TARGET STREQUAL "esp32")
     list(APPEND main_srcs "usb_microphone.c" "usb_descriptors.c" "usb_audio_link.c")
 endif()

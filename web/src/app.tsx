@@ -123,7 +123,9 @@ function App() {
     const request = new AbortController();
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)]);
     void readBundledFirmwareVersions(signal).then(versions => {
-      if (!request.signal.aborted) setFirmwareVersions(versions);
+      if (request.signal.aborted) return;
+      setFirmwareVersions(versions);
+      if (versions?.version) void player.restoreUsbDevices(versions.version);
     }, () => {
       if (!request.signal.aborted) setFirmwareVersions(null);
     });

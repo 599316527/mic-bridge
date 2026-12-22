@@ -51,7 +51,56 @@ Opus 推流需要 v0.3.1 或更新的固件，以及 PATH 中支持 libopus 的 
 
 ## HID 麦克风控制
 
-ESP32-S3 和 StickS3 可通过 USB 或 BLE 控制通话麦克风；Classic ESP32 DevKit 使用 BLE，ESP32-S31 根据麦克风模式使用 USB 或 BLE，RP2040/Pico 使用 USB。先用对应链路连接设备，再运行 `micbridge hid status` 查看主机报告的通话状态。可用 `micbridge hid status --watch --json` 持续查看状态，`micbridge hid mute` 切换静音，`micbridge hid answer` 接听来电，或 `micbridge hid reject` 拒绝来电。主机必须支持所用链路上的 Telephony HID，并发送状态报告。
+ESP32-S3 和 StickS3 可通过 USB 或 BLE 控制通话麦克风；Classic ESP32 DevKit 使用 BLE，ESP32-S31 根据麦克风模式使用 USB 或 BLE，RP2040/Pico 使用 USB。先用对应链路连接设备，再运行 `micbridge hid status` 查看主机报告的通话状态（多台设备在线时加 `-s DEVICE_ID`）。主机必须支持所用链路上的 HID 定义，并发送状态报告。
+
+### 状态与按键
+
+- `micbridge hid status --watch --json`：持续查看主机状态（`ready`、`ring`、`off_hook`、`mute`、`mute_absolute`、`report_id`、`vid`、`pid`）。
+- `micbridge hid mute`：触发 `PhoneMute`（静音 Toggle）。
+- `micbridge hid answer`：触发 `HookSwitch`（仅来电响铃且未接通时可用）。
+- `micbridge hid reject`：触发 `Drop`（来电响铃时拒接，通话中挂断）。
+- `micbridge hid hangup` / `micbridge hid button1`..`button4`：触发自定义定义里声明的 `ProgrammableButton` 或 `Button1`..`Button4`。
+
+### 配置 HID 定义
+
+支持通过 CLI 读写和持久化自定义 HID 定义（USB 保存后自动重枚举生效；蓝牙 HID 需重连主机生效）：
+
+| 命令 | 作用 |
+| --- | --- |
+| `micbridge hid config get [--json]` | 查看当前 HID 定义与编译后的 Report Descriptor Hex；加 `--json` 导出为可复用 JSON |
+| `micbridge hid config preset [name]` | 列出全部内置预设，或导出指定预设的 JSON 模板 |
+| `micbridge hid config set <file.json\|->` | 从文件或标准输入下发 JSON 配置 |
+| `micbridge hid config set --preset <name>` | 直接应用内置预设 |
+| `micbridge hid config set --inline '<json>'` | 直接传入内联 JSON 配置 |
+| `micbridge hid config reset` | 恢复默认标准 Telephony HID 定义 |
+
+内置预设（共 12 个）：`standard`、`standard-abs`、`standard-extra`、`split-output`（3 个 LED 拆分为 Report ID 4/5/6）、`split-io`、`split-reports`、`unnumbered`（无 Report ID `0`）、`padded-bits`、`vendor`、`vendor-abs`、`vendor-extra`、`multi-collection`。
+
+JSON 格式使用 HID 标准字段名（Input：`HookSwitch`、`PhoneMute`、`Drop`、`ProgrammableButton`、`Button1`..`Button4`；Output：`Ring`、`OffHook`、`Mute`；`"0"` 表示无 Report ID，`null` 表示保留位）：
+
+```json
+{
+  "collection": [ "0x0B", "0x01" ],
+  "map": {
+    "HookSwitch": [ "0x0B", "0x20" ],
+    "PhoneMute": [ "0x0B", "0x2F", "rel" ],
+    "Drop": [ "0x0B", "0x26" ],
+    "Ring": [ "0x08", "0x18" ],
+    "OffHook": [ "0x08", "0x17" ],
+    "Mute": [ "0x08", "0x09" ]
+  },
+  "input": {
+    "3": [ "HookSwitch", "PhoneMute", "Drop" ]
+  },
+  "output": {
+    "3": [ "Ring", "OffHook", "Mute" ]
+  }
+}
+```
+
+- `map` 每项支持 `[page, usage]`、`[page, usage, "rel"|"abs"|"0x06"]` 或 `{ "page": ..., "usage": ..., "flags": ... }`；数值支持十六进制字符串和十进制整数。
+- 多 Collection 可使用顶层 `"collections": [{ "usage": [page, usage], "input": {...}, "output": {...} }]`（与顶层 `collection`/`input`/`output` 二选一）。
+- 同一份描述符不能混用无 Report ID（`"0"`）与带 Report ID（`"1"`..`"255"`）。
 
 ## 下载到设备
 

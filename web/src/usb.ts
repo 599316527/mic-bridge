@@ -176,6 +176,18 @@ async function openUsbDevice(usb: USB, device: USBDevice, onDisconnect: () => vo
           throw new UsbConnectionError(value.byteLength === 1 ? messages.hid.linkFailed : messages.hid.failed);
         }
       },
+      async readHidConfig(): Promise<DataView | undefined> {
+        const result = await device.controlTransferIn(request(0x52), 212);
+        if (result.status === "stall") return undefined;
+        if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.errors.usbTransferFailed);
+        return result.data;
+      },
+      async writeHidConfig(value: Uint8Array<ArrayBuffer>): Promise<void> {
+        const result = await device.controlTransferOut(request(0x52), value);
+        if (result.status !== "ok" || result.bytesWritten !== value.byteLength) {
+          throw new UsbConnectionError(messages.hid.configFailed);
+        }
+      },
       async readLiveStatus(): Promise<DataView | undefined> {
         const result = await device.controlTransferIn(request(0x4f), 4);
         if (result.status === "stall") return undefined;

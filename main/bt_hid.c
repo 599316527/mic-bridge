@@ -9,17 +9,20 @@
 #include "esp_sdp_api.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "nvs.h"
 #include "telephony_hid.h"
 
 static const char *TAG = "bt_hid";
-static uint8_t report_descriptor[] = {TELEPHONY_HID_DESCRIPTOR(true)};
+static const char *const hid_config_key = "hid_cfg";
+static nvs_handle_t settings;
+static uint8_t report_descriptor[HID_DESCRIPTOR_MAX_BYTES] = {TELEPHONY_HID_DESCRIPTOR(true)};
 // Bluedroid keeps these pointers until registration runs and copies 50 bytes per string.
 static const char service_name[50] = "MicBridge Telephony";
 static const char service_description[50] = "Microphone call controls";
 static const char service_provider[50] = "MicBridge";
 static esp_hidd_app_param_t app = {.name = service_name, .description = service_description,
     .provider = service_provider, .subclass = ESP_HID_CLASS_UNKNOWN,
-    .desc_list = report_descriptor, .desc_list_len = sizeof(report_descriptor)};
+    .desc_list = report_descriptor, .desc_list_len = 49};
 static esp_hidd_qos_param_t qos;
 static esp_bluetooth_sdp_record_t device_id = {.dip = {
     .hdr.type = ESP_SDP_TYPE_DIP_SERVER,
@@ -32,9 +35,11 @@ static esp_bluetooth_sdp_record_t device_id = {.dip = {
 static atomic_bool registered, connected;
 static bool hid_registered, identity_registered;
 static bool connecting, report_busy, input_in_flight, report_mode = true;
+static uint8_t report_id_in_flight;
 static esp_hidd_report_type_t report_type_in_flight;
 static StaticSemaphore_t mutex_storage;
 static SemaphoreHandle_t mutex;
+static hid_config_t saved_config;
 #if CONFIG_IDF_TARGET_ESP32S31
 static bool led_report_received;
 #endif
@@ -43,16 +48,19 @@ static void (*on_connected)(const uint8_t *peer);
 
 static bool input_ready(void) { return atomic_load(&connected) && report_mode && !report_busy; }
 
-static bool send_input(uint8_t report)
+static bool send_input(uint8_t report_id, const uint8_t *data, uint8_t len)
 {
+    uint8_t copy[HID_REPORT_MAX_BYTES];
+    memcpy(copy, data, len);
     const esp_err_t result = esp_bt_hid_device_send_report(ESP_HIDD_REPORT_TYPE_INTRDATA,
-        STICKS3_HID_REPORT_ID, sizeof(report), &report);
+        report_id, len, copy);
     if (result != ESP_OK) {
         ESP_LOGW(TAG, "Send input report failed: %s", esp_err_to_name(result));
         return false;
     }
     report_busy = true;
     input_in_flight = true;
+    report_id_in_flight = report_id;
     // Bluedroid normalizes interrupt reports to INPUT in SEND_REPORT events.
     report_type_in_flight = ESP_HIDD_REPORT_TYPE_INPUT;
     return true;
@@ -60,6 +68,57 @@ static bool send_input(uint8_t report)
 
 static void call_action_sent(sticks3_hid_action_t action) { (void)action; }
 static telephony_hid_t input = {.ready = input_ready, .send = send_input, .sent = call_action_sent};
+
+static void load_saved_config(hid_config_t *cfg)
+{
+    hid_config_default(cfg);
+    if (nvs_open("micbridge", NVS_READWRITE, &settings) != ESP_OK) return;
+    uint8_t raw[HID_CONFIG_MAX_BYTES];
+    size_t len = sizeof(raw);
+    const esp_err_t result = nvs_get_blob(settings, hid_config_key, raw, &len);
+    if (result == ESP_OK) {
+        hid_config_t parsed;
+        if (hid_config_decode(&parsed, raw, len)) *cfg = parsed;
+    }
+}
+
+size_t bt_hid_read_config(uint8_t *out, size_t max_len)
+{
+    hid_config_t snapshot;
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    snapshot = saved_config;
+    xSemaphoreGive(mutex);
+    return hid_config_encode(&snapshot, out, max_len);
+}
+
+bool bt_hid_write_config(const uint8_t *data, size_t len)
+{
+    hid_config_t next;
+    const bool reset_default = len == 0 || (len == 1 && data && data[0] == 0);
+    if (reset_default) {
+        hid_config_default(&next);
+    } else if (!hid_config_decode(&next, data, len)) {
+        return false;
+    }
+    uint8_t encoded[HID_CONFIG_MAX_BYTES];
+    const size_t encoded_len = hid_config_is_default(&next) ? 0 : hid_config_encode(&next, encoded, sizeof(encoded));
+    if (!hid_config_is_default(&next) && encoded_len == 0) return false;
+
+    esp_err_t result;
+    if (encoded_len == 0) {
+        result = nvs_erase_key(settings, hid_config_key);
+        if (result == ESP_ERR_NVS_NOT_FOUND) result = ESP_OK;
+    } else {
+        result = nvs_set_blob(settings, hid_config_key, encoded, encoded_len);
+    }
+    if (result == ESP_OK) result = nvs_commit(settings);
+    if (result != ESP_OK) return false;
+
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    saved_config = next;
+    xSemaphoreGive(mutex);
+    return true;
+}
 
 #if CONFIG_IDF_TARGET_ESP32S31
 bool bt_hid_read_led_report(uint8_t *value)
@@ -79,15 +138,15 @@ void bt_hid_status(uint8_t value[STICKS3_HID_STATUS_SIZE])
 {
     memset(value, 0, STICKS3_HID_STATUS_SIZE);
     value[0] = 1;
-    value[3] = STICKS3_HID_REPORT_ID;
     value[4] = DEVICE_USB_VENDOR_ID & 0xff;
     value[5] = DEVICE_USB_VENDOR_ID >> 8;
     value[6] = DEVICE_USB_PRODUCT_ID & 0xff;
     value[7] = DEVICE_USB_PRODUCT_ID >> 8;
-    if (!atomic_load(&connected)) return;
     xSemaphoreTake(mutex, portMAX_DELAY);
-    value[1] = atomic_load(&connected) && report_mode ? 1 : 0;
-    value[2] = input.leds;
+    value[3] = hid_config_primary_report_id(&input.config);
+    value[1] = (atomic_load(&connected) && report_mode ? 1u : 0u) |
+        (hid_config_mute_is_absolute(&input.config) ? 2u : 0u);
+    if (atomic_load(&connected)) value[2] = input.leds;
     xSemaphoreGive(mutex);
 }
 
@@ -113,8 +172,7 @@ void bt_hid_connect(const uint8_t *peer)
 
 static bool set_leds(uint8_t id, const uint8_t *data, uint16_t size)
 {
-    if (id != STICKS3_HID_REPORT_ID || size != 1) return false;
-    telephony_hid_set_leds(&input, data[0]);
+    if (!telephony_hid_output_report(&input, id, data, size)) return false;
 #if CONFIG_IDF_TARGET_ESP32S31
     led_report_received = atomic_load(&connected);
 #endif
@@ -193,7 +251,7 @@ static void hid_callback(esp_hidd_cb_event_t event, esp_hidd_cb_param_t *param)
     case ESP_HIDD_SEND_REPORT_EVT:
         if (!report_busy) break;
         if (param->send_report.status == ESP_HIDD_SUCCESS &&
-            (param->send_report.report_id != STICKS3_HID_REPORT_ID ||
+            (param->send_report.report_id != report_id_in_flight ||
              param->send_report.report_type != report_type_in_flight)) break;
         report_busy = false;
         if (param->send_report.status != ESP_HIDD_SUCCESS) {
@@ -208,8 +266,12 @@ static void hid_callback(esp_hidd_cb_event_t event, esp_hidd_cb_param_t *param)
         break;
     case ESP_HIDD_GET_REPORT_EVT: {
         const esp_hidd_report_type_t type = param->get_report.report_type;
-        if (param->get_report.report_id != STICKS3_HID_REPORT_ID ||
-            (type != ESP_HIDD_REPORT_TYPE_INPUT && type != ESP_HIDD_REPORT_TYPE_OUTPUT)) {
+        uint8_t report[HID_REPORT_MAX_BYTES];
+        const uint16_t len = (type == ESP_HIDD_REPORT_TYPE_INPUT || type == ESP_HIDD_REPORT_TYPE_OUTPUT)
+            ? telephony_hid_get_report(&input, param->get_report.report_id,
+                                       type == ESP_HIDD_REPORT_TYPE_OUTPUT, report, sizeof(report))
+            : 0;
+        if (len == 0) {
             ESP_ERROR_CHECK(esp_bt_hid_device_report_error(ESP_HID_PAR_HANDSHAKE_RSP_ERR_INVALID_REP_ID));
             break;
         }
@@ -217,10 +279,10 @@ static void hid_callback(esp_hidd_cb_event_t event, esp_hidd_cb_param_t *param)
             ESP_ERROR_CHECK(esp_bt_hid_device_report_error(ESP_HID_PAR_HANDSHAKE_RSP_NOT_READY));
             break;
         }
-        uint8_t report = type == ESP_HIDD_REPORT_TYPE_INPUT ? telephony_hid_baseline(&input) : input.leds;
-        ESP_ERROR_CHECK(esp_bt_hid_device_send_report(type, STICKS3_HID_REPORT_ID, sizeof(report), &report));
+        ESP_ERROR_CHECK(esp_bt_hid_device_send_report(type, param->get_report.report_id, len, report));
         report_busy = true;
         input_in_flight = false;
+        report_id_in_flight = param->get_report.report_id;
         report_type_in_flight = type;
         break;
     }
@@ -250,6 +312,9 @@ static void hid_callback(esp_hidd_cb_event_t event, esp_hidd_cb_param_t *param)
 esp_err_t bt_hid_init(void (*ready_callback)(void), void (*connected_callback)(const uint8_t *peer))
 {
     mutex = xSemaphoreCreateMutexStatic(&mutex_storage);
+    load_saved_config(&saved_config);
+    telephony_hid_set_config(&input, &saved_config);
+    app.desc_list_len = (int)hid_config_build_descriptor(&input.config, report_descriptor, sizeof(report_descriptor));
     on_registered = ready_callback;
     on_connected = connected_callback;
     ESP_ERROR_CHECK(esp_sdp_register_callback(sdp_callback));

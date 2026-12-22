@@ -135,7 +135,7 @@ static void display_task(void *arg)
     ESP_ERROR_CHECK(esp_flash_get_size(NULL, &flash_bytes));
     sticks3_menu_t menu = {
         .waveform_speed = STICKS3_WAVE_MEDIUM,
-        .mute_absolute = sticks3_hid_requested_mute_absolute(),
+        .hid_custom = sticks3_hid_is_custom(),
         .battery_percent = -1,
         .about = {
             .firmware_version = esp_app_get_description()->version,
@@ -222,13 +222,10 @@ static void display_task(void *arg)
         const sticks3_screen_timeout_t previous_screen = menu.screen_timeout;
         const sticks3_shutdown_timeout_t previous_shutdown = menu.shutdown_timeout;
         const bool previous_shake = menu.shake_enabled;
-        const bool previous_mute_absolute = menu.mute_absolute;
         const bool previous_ring_audible = menu.ring_audible;
+        menu.hid_custom = sticks3_hid_is_custom();
         sticks3_menu_update(&menu, &view, events, now);
         atomic_store(&menu_open, menu.page != STICKS3_MENU_CLOSED);
-        if (menu.mute_absolute != previous_mute_absolute && !sticks3_hid_set_mute_absolute(menu.mute_absolute)) {
-            menu.mute_absolute = previous_mute_absolute;
-        }
         if (menu.page == STICKS3_MENU_ROOT && (poll_power || was_off || previous_page != STICKS3_MENU_ROOT)) {
             menu.battery_percent = sticks3_battery_percent();
         }

@@ -1,3 +1,5 @@
+import { decodeHidConfig, encodeHidConfig, isDefaultHidConfig } from "./hid-config";
+import type { HidConfig } from "./hid-config";
 import { decodeHidRoutes, decodeHidStatus, hidActions, hidTransports } from "./hid";
 import type { HidControl, HidTransport } from "./hid";
 import { z } from "zod";
@@ -107,6 +109,8 @@ type AudioLink = {
   readonly writeHid?: ((action: number) => Promise<void>) | undefined;
   readonly readHidRoutes?: (() => Promise<DataView | undefined>) | undefined;
   readonly writeHidRoute?: ((value: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
+  readonly readHidConfig?: (() => Promise<DataView | undefined>) | undefined;
+  readonly writeHidConfig?: ((value: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
   readonly readLiveStatus?: (() => Promise<DataView | undefined>) | undefined;
   readonly pair?: ((code: string) => Promise<void>) | undefined;
   readonly supportsRestart: () => Promise<boolean>;
@@ -180,17 +184,22 @@ export type AudioConnection = AudioFormat & {
   readonly close: () => Promise<void>;
 };
 
+export function usbConnectionTarget(device: USBDevice): ConnectionTarget | undefined {
+  const serial = device.serialNumber;
+  if (!serial) return undefined;
+  const productSuffix = device.productName?.startsWith("BridgeMic-") ? device.productName.slice("BridgeMic-".length) : "";
+  return {
+    kind: "usb", device, id: `usb:${device.vendorId}:${device.productId}:${serial}`,
+    name: deviceNamePrefix + (validDeviceSuffix(productSuffix) ? productSuffix : serial.slice(-4).toUpperCase()),
+  };
+}
+
 export async function chooseDevice(kind: ConnectionKind): Promise<ConnectionTarget> {
   try {
     if (kind === "usb") {
-      const device = await chooseUsb();
-      const serial = device.serialNumber;
-      if (!serial) throw new ProtocolError(messages.errors.usbDeviceMissing);
-      const productSuffix = device.productName?.startsWith("BridgeMic-") ? device.productName.slice("BridgeMic-".length) : "";
-      return {
-        kind, device, id: `usb:${device.vendorId}:${device.productId}:${serial}`,
-        name: deviceNamePrefix + (validDeviceSuffix(productSuffix) ? productSuffix : serial.slice(-4).toUpperCase()),
-      };
+      const target = usbConnectionTarget(await chooseUsb());
+      if (!target) throw new ProtocolError(messages.errors.usbDeviceMissing);
+      return target;
     }
     const bluetooth = navigator.bluetooth;
     if (!bluetooth) throw new ProtocolError(messages.errors.bluetoothUnavailable);
@@ -261,6 +270,7 @@ async function connectBluetooth(device: BluetoothDevice, onDisconnect: () => voi
     const liveStatus = await optionalCharacteristic("12");
     const hid = await optionalCharacteristic("13");
     const hidRoutes = await optionalCharacteristic("14");
+    const hidConfig = await optionalCharacteristic("15");
     const command = await remote.getCharacteristic(uuid("2"));
     const data = await remote.getCharacteristic(uuid("3"));
     const status = await remote.getCharacteristic(uuid("4"));
@@ -353,6 +363,11 @@ async function connectBluetooth(device: BluetoothDevice, onDisconnect: () => voi
       async writeHidRoute(value: Uint8Array<ArrayBuffer>) {
         if (!hidRoutes) throw new ProtocolError(messages.hid.unavailable);
         await hidRoutes.writeValueWithResponse(value);
+      },
+      async readHidConfig() { return hidConfig?.readValue(); },
+      async writeHidConfig(value: Uint8Array<ArrayBuffer>) {
+        if (!hidConfig) throw new ProtocolError(messages.hid.configUnavailable);
+        await hidConfig.writeValueWithResponse(value.byteLength === 0 ? Uint8Array.of(0) : value);
       },
       async readLiveStatus() { return liveStatus?.readValue(); },
       async writeName(value) {
@@ -531,9 +546,22 @@ export async function connect(target: ConnectionTarget, onDisconnect: (reason?: 
       if (!status) throw new ProtocolError(messages.hid.unavailable);
       return status;
     };
+    const readHidConfig = link.readHidConfig
+      ? () => operation(async () => decodeHidConfig(await link.readHidConfig!()))
+      : undefined;
+    const writeHidConfig = link.writeHidConfig
+      ? (config: HidConfig) => operation(async () => {
+        const payload = isDefaultHidConfig(config)
+          ? (target.kind === "usb" ? new Uint8Array(0) : Uint8Array.of(0))
+          : encodeHidConfig(config);
+        await link.writeHidConfig!(payload);
+      })
+      : undefined;
     const hid: HidControl | undefined = hidRoutes && link.writeHidRoute ? {
       transports: ["usb", "bluetooth"],
       read: () => operation(readHidRoutes),
+      ...(readHidConfig ? { readConfig: readHidConfig } : {}),
+      ...(writeHidConfig ? { writeConfig: writeHidConfig } : {}),
       selectTransport: transport => operation(async () => {
         await link.writeHidRoute!(Uint8Array.of(hidTransports[transport]));
         return readHidRoutes();
@@ -549,6 +577,8 @@ export async function connect(target: ConnectionTarget, onDisconnect: (reason?: 
         if (!status) throw new ProtocolError(messages.hid.unavailable);
         return status;
       }),
+      ...(readHidConfig ? { readConfig: readHidConfig } : {}),
+      ...(writeHidConfig ? { writeConfig: writeHidConfig } : {}),
       press: action => operation(() => link.writeHid!(hidActions[action])),
     } : undefined;
     const restart = await operation(link.supportsRestart) ? () => operation(link.restart) : undefined;

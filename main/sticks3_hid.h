@@ -1,7 +1,10 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+
+#include "hid_config.h"
 
 enum { STICKS3_HID_REPORT_ID = 3 };
 enum {
@@ -11,17 +14,25 @@ enum {
 };
 
 typedef enum {
-    STICKS3_HID_NO_ACTION,
-    STICKS3_HID_TOGGLE_MUTE,
-    STICKS3_HID_ANSWER,
-    STICKS3_HID_REJECT,
+    STICKS3_HID_NO_ACTION = 0,
+    STICKS3_HID_TOGGLE_MUTE = 1,
+    STICKS3_HID_ANSWER = 2,
+    STICKS3_HID_REJECT = 3,
+    STICKS3_HID_HANGUP = 4,
+    STICKS3_HID_BUTTON1 = 5,
+    STICKS3_HID_BUTTON2 = 6,
+    STICKS3_HID_BUTTON3 = 7,
+    STICKS3_HID_BUTTON4 = 8,
 } sticks3_hid_action_t;
 
 void sticks3_hid_init(void);
-bool sticks3_hid_requested_mute_absolute(void);
-bool sticks3_hid_set_mute_absolute(bool absolute);
-bool sticks3_hid_mute_absolute(void);
-void sticks3_hid_apply_mute_mode(void);
+void sticks3_hid_apply_config(void);
+bool sticks3_hid_config_pending(void);
+bool sticks3_hid_is_custom(void);
+size_t sticks3_hid_read_config(uint8_t *out, size_t max_len);
+bool sticks3_hid_write_config(const uint8_t *data, size_t len);
+const uint8_t *sticks3_hid_report_descriptor(uint16_t *length);
+uint8_t sticks3_hid_descriptor_bcd_offset(void);
 void sticks3_hid_reset(void);
 void sticks3_hid_resume(void);
 uint8_t sticks3_hid_leds(void);

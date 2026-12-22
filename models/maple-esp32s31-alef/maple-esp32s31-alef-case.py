@@ -2,7 +2,7 @@
 # requires-python = ">=3.12,<3.13"
 # dependencies = ["build123d==0.11.0"]
 # ///
-"""Generate the Maple ESP32-S31 Alef enclosure with uv run models/maple-esp32s31-alef-case.py.
+"""Generate the Maple ESP32-S31 Alef enclosure with uv run models/maple-esp32s31-alef/maple-esp32s31-alef-case.py.
 
 Pass --with-pins to cut floor slots for bottom-mounted pin headers, and --check to verify
 that the case does not intersect any solid of maple_esp32s31_alef_breakout.step.

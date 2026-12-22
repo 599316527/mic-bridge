@@ -1,6 +1,6 @@
 """Geometry regression checks. Run inside the CAD Docker environment.
 
-python /work/models/test_maple_case.py
+python /work/models/maple-esp32s31-alef/test_maple_case.py
 """
 
 import runpy

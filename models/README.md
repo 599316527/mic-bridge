@@ -94,9 +94,9 @@ existing engraved labels. Run the generator **inside Docker** with the repositor
 mounted at `/work` and the same font installed in the container:
 
 ```sh
-python /work/models/maple-esp32s31-alef-case.py --check
-python /work/models/maple-esp32s31-alef-case.py --no-screen --check
-python /work/models/test_maple_case.py
+python /work/models/maple-esp32s31-alef/maple-esp32s31-alef-case.py --check
+python /work/models/maple-esp32s31-alef/maple-esp32s31-alef-case.py --no-screen --check
+python /work/models/maple-esp32s31-alef/test_maple_case.py
 ```
 
 The exported STEP opening was also measured independently, and both STLs were checked

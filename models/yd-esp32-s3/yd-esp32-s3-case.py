@@ -2,7 +2,7 @@
 # requires-python = ">=3.12,<3.13"
 # dependencies = ["build123d==0.10.0", "ocp_gordon==0.1.17"]
 # ///
-"""Generate the enclosure with uv run models/yd-esp32-s3-case.py.
+"""Generate the enclosure with uv run models/yd-esp32-s3/yd-esp32-s3-case.py.
 
 Pass --with-pins to export the slotted base and its assembly with the shared lid.
 Millimetres in the assembly frame. The PCB top is Z=0, USB faces -Y.

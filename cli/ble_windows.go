@@ -31,9 +31,6 @@ type bleLink struct {
 }
 
 func openBLE(ctx context.Context, id string) (*bleLink, error) {
-	if _, err := listBLE(ctx, id); err != nil {
-		return nil, err
-	}
 	addr, err := strconv.ParseUint(strings.ReplaceAll(id, ":", ""), 16, 48)
 	if err != nil {
 		return nil, err
@@ -45,18 +42,45 @@ func openBLE(ctx context.Context, id string) (*bleLink, error) {
 	defer release()
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	op, err := winbt.BluetoothLEDeviceFromBluetoothAddressAsync(addr)
+	fromAddr := func() (*winbt.BluetoothLEDevice, error) {
+		op, err := winbt.BluetoothLEDeviceFromBluetoothAddressAsync(addr)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := awaitWinRT(ctx, op, winbt.SignatureBluetoothLEDevice)
+		if err != nil {
+			return nil, fmt.Errorf("open Windows Bluetooth device: %w", err)
+		}
+		if raw == nil {
+			return nil, nil
+		}
+		return (*winbt.BluetoothLEDevice)(raw), nil
+	}
+	// An already-connected peripheral stops advertising, so skip listBLE when Windows still holds the link.
+	device, err := fromAddr()
 	if err != nil {
 		return nil, err
 	}
-	raw, err := awaitWinRT(ctx, op, winbt.SignatureBluetoothLEDevice)
-	if err != nil {
-		return nil, fmt.Errorf("open Windows Bluetooth device: %w", err)
+	if device != nil {
+		if status, statusErr := device.GetConnectionStatus(); statusErr != nil || status != winbt.BluetoothConnectionStatusConnected {
+			_ = device.Close()
+			device.Release()
+			device = nil
+		}
 	}
-	if raw == nil {
-		return nil, fmt.Errorf("Bluetooth device %s: %w", id, errDeviceMissing)
+	if device == nil {
+		if _, err := listBLE(ctx, id); err != nil {
+			return nil, err
+		}
+		device, err = fromAddr()
+		if err != nil {
+			return nil, err
+		}
+		if device == nil {
+			return nil, fmt.Errorf("Bluetooth device %s: %w", id, errDeviceMissing)
+		}
 	}
-	l := &bleLink{device: (*winbt.BluetoothLEDevice)(raw)}
+	l := &bleLink{device: device}
 	if err := l.discover(ctx); err != nil {
 		l.release()
 		return nil, err
@@ -87,19 +111,11 @@ func (l *bleLink) discover(ctx context.Context) error {
 		return err
 	}
 	l.service = service
-	op, err = service.GetCharacteristicsWithCacheModeAsync(winbt.BluetoothCacheModeUncached)
-	if err != nil {
-		return err
-	}
-	raw, err = awaitWinRT(ctx, op, gatt.SignatureGattCharacteristicsResult)
+	result, err := discoverCharacteristics(ctx, service)
 	if err != nil {
 		return fmt.Errorf("discover MicBridge BLE characteristics: %w", err)
 	}
-	result := (*gatt.GattCharacteristicsResult)(raw)
 	defer result.Release()
-	if err := checkGatt(result.GetStatus()); err != nil {
-		return fmt.Errorf("discover MicBridge BLE characteristics: %w", err)
-	}
 	values, err := result.GetCharacteristics()
 	if err != nil {
 		return err
@@ -173,20 +189,30 @@ func (l *bleLink) discover(ctx context.Context) error {
 	return nil
 }
 
-func micBridgeService(ctx context.Context, device *winbt.BluetoothLEDevice) (*gatt.GattDeviceService, error) {
-	op, err := device.GetGattServicesWithCacheModeAsync(winbt.BluetoothCacheModeUncached)
-	if err != nil {
-		return nil, err
+func discoverCharacteristics(ctx context.Context, service *gatt.GattDeviceService) (*gatt.GattCharacteristicsResult, error) {
+	for _, mode := range []winbt.BluetoothCacheMode{winbt.BluetoothCacheModeUncached, winbt.BluetoothCacheModeCached} {
+		op, err := service.GetCharacteristicsWithCacheModeAsync(mode)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := awaitWinRT(ctx, op, gatt.SignatureGattCharacteristicsResult)
+		if err != nil {
+			return nil, err
+		}
+		result := (*gatt.GattCharacteristicsResult)(raw)
+		if err := checkGatt(result.GetStatus()); err != nil {
+			result.Release()
+			if mode == winbt.BluetoothCacheModeUncached {
+				continue
+			}
+			return nil, err
+		}
+		return result, nil
 	}
-	raw, err := awaitWinRT(ctx, op, gatt.SignatureGattDeviceServicesResult)
-	if err != nil {
-		return nil, fmt.Errorf("discover MicBridge BLE service: %w", err)
-	}
-	result := (*gatt.GattDeviceServicesResult)(raw)
-	defer result.Release()
-	if err := checkGatt(result.GetStatus()); err != nil {
-		return nil, fmt.Errorf("discover MicBridge BLE service: %w", err)
-	}
+	return nil, errors.New("Windows GATT characteristics unavailable")
+}
+
+func findMicBridgeService(result *gatt.GattDeviceServicesResult) (*gatt.GattDeviceService, error) {
 	services, err := result.GetServices()
 	if err != nil {
 		return nil, err
@@ -209,6 +235,37 @@ func micBridgeService(ctx context.Context, device *winbt.BluetoothLEDevice) (*ga
 		s.Release()
 		if err != nil {
 			return nil, err
+		}
+	}
+	return nil, nil
+}
+
+func micBridgeService(ctx context.Context, device *winbt.BluetoothLEDevice) (*gatt.GattDeviceService, error) {
+	for _, mode := range []winbt.BluetoothCacheMode{winbt.BluetoothCacheModeUncached, winbt.BluetoothCacheModeCached} {
+		op, err := device.GetGattServicesWithCacheModeAsync(mode)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := awaitWinRT(ctx, op, gatt.SignatureGattDeviceServicesResult)
+		if err != nil {
+			return nil, fmt.Errorf("discover MicBridge BLE service: %w", err)
+		}
+		result := (*gatt.GattDeviceServicesResult)(raw)
+		statusErr := checkGatt(result.GetStatus())
+		if statusErr != nil {
+			result.Release()
+			if mode == winbt.BluetoothCacheModeUncached {
+				continue
+			}
+			return nil, fmt.Errorf("discover MicBridge BLE service: %w", statusErr)
+		}
+		service, findErr := findMicBridgeService(result)
+		result.Release()
+		if findErr != nil {
+			return nil, findErr
+		}
+		if service != nil {
+			return service, nil
 		}
 	}
 	return nil, errors.New("MicBridge Bluetooth audio service is missing or incompatible")
@@ -242,6 +299,7 @@ func (l *bleLink) release() {
 		l.service.Release()
 	}
 	if l.session != nil {
+		_ = l.session.SetMaintainConnection(false)
 		_ = l.session.Close()
 		l.session.Release()
 	}

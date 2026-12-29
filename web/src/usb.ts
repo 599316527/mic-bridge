@@ -21,7 +21,8 @@ class UsbConnectionError extends LocalizedError {
   constructor(message: string) { super(message); this.name = "UsbConnectionError"; }
 }
 
-async function openUsbDevice(usb: USB, device: USBDevice, onDisconnect: () => void, opening: AbortSignal) {
+async function openUsbDevice(usb: USB, device: USBDevice, onDisconnect: () => void, opening: AbortSignal,
+  firmwareVersion?: string) {
   deviceOpenings.set(device, opening);
   const events = new AbortController();
   let closing: Promise<void> | undefined;
@@ -60,13 +61,33 @@ async function openUsbDevice(usb: USB, device: USBDevice, onDisconnect: () => vo
     const request = (code: number): USBControlTransferParameters => ({
       requestType: "vendor", recipient: "interface", request: code, index: match.interfaceNumber, value: 0,
     });
+    const confirmedRequests = new Set<number>();
+    const readOptional = async (params: USBControlTransferParameters, length: number,
+      errorMessage: string, supportedSince?: string): Promise<DataView | undefined> => {
+      let result: USBInTransferResult;
+      try {
+        result = await device.controlTransferIn(params, length);
+      } catch (error) {
+        // WinUSB can report STALL as NetworkError when probing a missing request.
+        const supportedByVersion = supportedSince && firmwareVersion &&
+          firmwareVersion.localeCompare(supportedSince, "en", { numeric: true }) >= 0;
+        if (navigator.platform === "Win32" && error instanceof DOMException && error.name === "NetworkError" &&
+            device.opened && !events.signal.aborted && !supportedByVersion && !confirmedRequests.has(params.request)) {
+          return undefined;
+        }
+        throw error;
+      }
+      if (result.status === "stall") return undefined;
+      if (result.status !== "ok" || !result.data) throw new UsbConnectionError(errorMessage);
+      confirmedRequests.add(params.request);
+      return result.data;
+    };
     return {
       close,
       async readFirmwareVersion(): Promise<string | undefined> {
-        const result = await device.controlTransferIn(request(0x44), 32);
-        if (result.status === "stall") return undefined;
-        if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.errors.usbTransferFailed);
-        return decodeFirmwareVersion(result.data);
+        const data = await readOptional(request(0x44), 32, messages.errors.usbTransferFailed);
+        firmwareVersion = data && decodeFirmwareVersion(data);
+        return firmwareVersion;
       },
       async readStatus(): Promise<DataView> {
         const result = await device.controlTransferIn(request(0x40), 40);
@@ -74,49 +95,36 @@ async function openUsbDevice(usb: USB, device: USBDevice, onDisconnect: () => vo
         return result.data;
       },
       async readProfile(): Promise<DataView | undefined> {
-        const result = await device.controlTransferIn(request(0x48), 3);
-        if (result.status === "stall") return undefined;
-        if (result.status !== "ok" || result.data?.byteLength !== 3) {
-          throw new UsbConnectionError(messages.errors.usbTransferFailed);
-        }
-        return result.data;
+        const data = await readOptional(request(0x48), 3, messages.errors.usbTransferFailed, "0.2.13");
+        if (data && data.byteLength !== 3) throw new UsbConnectionError(messages.errors.usbTransferFailed);
+        return data;
       },
       async readChannels(): Promise<AudioChannels | undefined> {
-        const result = await device.controlTransferIn(request(0x49), 1);
-        if (result.status === "stall") return undefined;
-        const count = result.data?.byteLength === 1 && result.data.getUint8(0);
-        if (result.status !== "ok" || (count !== 1 && count !== 2)) {
-          throw new UsbConnectionError(messages.errors.usbTransferFailed);
-        }
+        const data = await readOptional(request(0x49), 1, messages.errors.usbTransferFailed, "0.2.13");
+        if (!data) return undefined;
+        const count = data.byteLength === 1 && data.getUint8(0);
+        if (count !== 1 && count !== 2) throw new UsbConnectionError(messages.errors.usbTransferFailed);
         return count;
       },
       async readStreamRequest(): Promise<DataView | undefined> {
-        const result = await device.controlTransferIn(request(0x47), 1);
-        if (result.status === "stall") return undefined;
-        if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.errors.usbTransferFailed);
+        const data = await readOptional(request(0x47), 1, messages.errors.usbTransferFailed,
+          sameProduct(device, rp2040) ? "0.2.13" : "0.2.7");
+        if (!data) return undefined;
         releaseStreamButton ??= async () => {
           const released = await device.controlTransferOut(request(0x47));
           if (released.status !== "ok") throw new UsbConnectionError(messages.errors.usbTransferFailed);
         };
-        return result.data;
+        return data;
       },
       async readNextTrackRequest(): Promise<DataView | undefined> {
-        const result = await device.controlTransferIn(request(0x4c), 1);
-        if (result.status === "stall") return undefined;
-        if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.errors.usbTransferFailed);
-        return result.data;
+        return readOptional(request(0x4c), 1, messages.errors.usbTransferFailed,
+          sameProduct(device, sticks3) ? "0.3.2" : undefined);
       },
       async readStore(): Promise<DataView | undefined> {
-        const result = await device.controlTransferIn(request(0x4a), 20);
-        if (result.status === "stall") return undefined;
-        if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.deviceDownload.failed);
-        return result.data;
+        return readOptional(request(0x4a), 20, messages.deviceDownload.failed, "0.2.13");
       },
       async readStoreSegments(sector: number): Promise<DataView | undefined> {
-        const result = await device.controlTransferIn({ ...request(0x4b), value: sector }, 128);
-        if (result.status === "stall") return undefined;
-        if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.deviceDownload.spaceFailed);
-        return result.data;
+        return readOptional({ ...request(0x4b), value: sector }, 128, messages.deviceDownload.spaceFailed, "0.2.13");
       },
       async writeStore(value: Uint8Array<ArrayBuffer>): Promise<void> {
         const result = await device.controlTransferOut(request(0x4a), value);
@@ -125,16 +133,11 @@ async function openUsbDevice(usb: USB, device: USBDevice, onDisconnect: () => vo
         }
       },
       async readName(): Promise<DataView | undefined> {
-        const result = await device.controlTransferIn(request(0x45), 28);
-        if (result.status === "stall") return undefined;
-        if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.errors.usbTransferFailed);
-        return result.data;
+        return readOptional(request(0x45), 28, messages.errors.usbTransferFailed);
       },
       async readPairingConfig(): Promise<DataView | undefined> {
-        const result = await device.controlTransferIn(request(0x4d), 6);
-        if (result.status === "stall") return undefined;
-        if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.errors.usbTransferFailed);
-        return result.data;
+        return readOptional(request(0x4d), 6, messages.errors.usbTransferFailed,
+          sameProduct(device, rp2040) ? undefined : "0.3.4");
       },
       async writePairingConfig(value: Uint8Array<ArrayBuffer>): Promise<void> {
         const result = await device.controlTransferOut(request(0x4d), value);
@@ -143,10 +146,7 @@ async function openUsbDevice(usb: USB, device: USBDevice, onDisconnect: () => vo
         }
       },
       async readMicMode(): Promise<DataView | undefined> {
-        const result = await device.controlTransferIn(request(0x4e), 1);
-        if (result.status === "stall") return undefined;
-        if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.errors.usbTransferFailed);
-        return result.data;
+        return readOptional(request(0x4e), 1, messages.errors.usbTransferFailed);
       },
       async writeMicMode(value: Uint8Array<ArrayBuffer>): Promise<void> {
         const result = await device.controlTransferOut(request(0x4e), value);
@@ -155,20 +155,14 @@ async function openUsbDevice(usb: USB, device: USBDevice, onDisconnect: () => vo
         }
       },
       async readHid(): Promise<DataView | undefined> {
-        const result = await device.controlTransferIn(request(0x50), 8);
-        if (result.status === "stall") return undefined;
-        if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.errors.usbTransferFailed);
-        return result.data;
+        return readOptional(request(0x50), 8, messages.errors.usbTransferFailed);
       },
       async writeHid(action: number): Promise<void> {
         const result = await device.controlTransferOut(request(0x50), Uint8Array.of(action));
         if (result.status !== "ok" || result.bytesWritten !== 1) throw new UsbConnectionError(messages.hid.failed);
       },
       async readHidRoutes(): Promise<DataView | undefined> {
-        const result = await device.controlTransferIn(request(0x51), 10);
-        if (result.status === "stall") return undefined;
-        if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.errors.usbTransferFailed);
-        return result.data;
+        return readOptional(request(0x51), 10, messages.errors.usbTransferFailed);
       },
       async writeHidRoute(value: Uint8Array<ArrayBuffer>): Promise<void> {
         const result = await device.controlTransferOut(request(0x51), value);
@@ -177,10 +171,7 @@ async function openUsbDevice(usb: USB, device: USBDevice, onDisconnect: () => vo
         }
       },
       async readHidConfig(): Promise<DataView | undefined> {
-        const result = await device.controlTransferIn(request(0x52), 212);
-        if (result.status === "stall") return undefined;
-        if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.errors.usbTransferFailed);
-        return result.data;
+        return readOptional(request(0x52), 212, messages.errors.usbTransferFailed);
       },
       async writeHidConfig(value: Uint8Array<ArrayBuffer>): Promise<void> {
         const result = await device.controlTransferOut(request(0x52), value);
@@ -189,10 +180,7 @@ async function openUsbDevice(usb: USB, device: USBDevice, onDisconnect: () => vo
         }
       },
       async readLiveStatus(): Promise<DataView | undefined> {
-        const result = await device.controlTransferIn(request(0x4f), 4);
-        if (result.status === "stall") return undefined;
-        if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.errors.usbTransferFailed);
-        return result.data;
+        return readOptional(request(0x4f), 4, messages.errors.usbTransferFailed, "0.4.0");
       },
       async writeName(value: Uint8Array<ArrayBuffer>): Promise<void> {
         const result = await device.controlTransferOut(request(0x45), value);
@@ -201,10 +189,8 @@ async function openUsbDevice(usb: USB, device: USBDevice, onDisconnect: () => vo
         }
       },
       async supportsRestart(): Promise<boolean> {
-        const result = await device.controlTransferIn(request(0x46), 1);
-        if (result.status === "stall") return false;
-        if (result.status !== "ok" || !result.data) throw new UsbConnectionError(messages.errors.usbTransferFailed);
-        return result.data.byteLength === 1 && result.data.getUint8(0) === 1;
+        const data = await readOptional(request(0x46), 1, messages.errors.usbTransferFailed, "0.2.6");
+        return !!data && data.byteLength === 1 && data.getUint8(0) === 1;
       },
       async restart(): Promise<void> {
         const result = await device.controlTransferOut(request(0x46));
@@ -328,7 +314,7 @@ async function initializeUsb(usb: USB, device: USBDevice, onDisconnect: () => vo
     opening.throwIfAborted();
     if (updated) {
       try {
-        const ready = await openUsbDevice(usb, updated, onDisconnect, opening);
+        const ready = await openUsbDevice(usb, updated, onDisconnect, opening, firmwareVersion);
         let matched = false;
         try {
           const profile = await ready.readProfile();

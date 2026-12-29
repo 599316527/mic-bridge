@@ -307,3 +307,110 @@ test.each([
     Reflect.deleteProperty(navigator, "usb");
   }
 });
+
+test.each([
+  { scenario: "optional features on Windows", platform: "Win32", version: "0.4.6" },
+  { scenario: "legacy format probes on Windows", platform: "Win32", version: "0.2.7" },
+  { scenario: "required status", platform: "Win32", version: "0.4.6", failedRead: 0x40 },
+  { scenario: "supported profile", platform: "Win32", version: "0.4.6", failedRead: 0x48 },
+  { scenario: "supported channels", platform: "Win32", version: "0.2.13", failedRead: 0x49 },
+  { scenario: "disconnected optional probe", platform: "Win32", version: "0.4.6", unplug: true },
+  { scenario: "optional probe on macOS", platform: "MacIntel", version: "0.4.6", failedRead: 0x4e },
+])("USB transfer errors during $scenario", async ({ platform, version, failedRead, unplug }) => {
+  const vendorId = 0x303a;
+  const productId = 0x4001;
+  let claimed = false;
+  const legacy = version === "0.2.7";
+  let failOnce = failedRead;
+  let failHidRead = false;
+  const writes: number[] = [];
+  const transferError = new DOMException("A transfer error has occurred.", "NetworkError");
+  const stallError = () => new DOMException("Failed to execute 'controlTransferIn' on 'USBDevice': A transfer error has occurred.", "NetworkError");
+  const device = {
+    vendorId, productId, serialNumber: "D885ACDDDEC8", deviceVersionSubminor: 0x24,
+    configuration: { interfaces: [
+      { interfaceNumber: 0, alternate: { interfaceClass: 1 } },
+      { interfaceNumber: 2, alternate: { interfaceClass: 255, interfaceSubclass: 66, interfaceProtocol: 1,
+        endpoints: [{ direction: "out", type: "bulk", endpointNumber: 2 }] } },
+    ] },
+    opened: false,
+    async open() { this.opened = true; claimed = false; },
+    async close() { this.opened = false; claimed = false; },
+    claimInterface: async (number: number) => { claimed = number === 2; },
+    controlTransferIn: async (request: USBControlTransferParameters) => {
+      if (!claimed || request.index !== 2) throw stallError();
+      if (request.request === failOnce) {
+        failOnce = undefined;
+        throw transferError;
+      }
+      if (request.request === 0x50 && failHidRead) throw transferError;
+      if (request.request === 0x4e && unplug) {
+        device.opened = false;
+        throw transferError;
+      }
+      if (request.request === 0x44) {
+        return { status: "ok", data: new DataView(new TextEncoder().encode(version).buffer) };
+      }
+      if (request.request === 0x48 && !legacy) {
+        return { status: "ok", data: new DataView(Uint8Array.of(0x80, 0x3e, 1).buffer) };
+      }
+      if (request.request === 0x49 && !legacy) return { status: "ok", data: new DataView(Uint8Array.of(2).buffer) };
+      if (request.request === 0x40) {
+        const data = new DataView(new ArrayBuffer(40));
+        data.setUint8(0, 6);
+        data.setUint32(24, 4194304, true);
+        data.setUint32(28, 16000 * 2 * 2, true);
+        data.setUint16(36, legacy ? 48000 : 16000, true);
+        data.setUint8(39, 1);
+        return { status: "ok", data };
+      }
+      if (request.request === 0x45) return { status: "stall" };
+      if (request.request === 0x46 || (request.request === 0x4d && !legacy)) {
+        return { status: "ok", data: new DataView(Uint8Array.of(1).buffer) };
+      }
+      if (request.request === 0x4a && !legacy) return { status: "ok", data: new DataView(new ArrayBuffer(20)) };
+      if (request.request === 0x4f && !legacy) return { status: "ok", data: new DataView(Uint8Array.of(1, 1, 0, 1).buffer) };
+      if (request.request === 0x50 && !legacy) {
+        return { status: "ok", data: new DataView(Uint8Array.of(1, 1, 0, 3, 0x3a, 0x30, 0x01, 0x40).buffer) };
+      }
+      // Simulate Windows WinUSB mapping EP0 STALL on unsupported requests (0x4e, 0x51, etc.) to NetworkError.
+      throw stallError();
+    },
+    controlTransferOut: async (request: USBControlTransferParameters) => {
+      writes.push(request.request);
+      throw stallError();
+    },
+    transferOut: async () => { throw stallError(); },
+  };
+  const usb = Object.assign(new EventTarget(), {
+    requestDevice: async () => device,
+    getDevices: async () => [device],
+  });
+  Object.defineProperty(navigator, "usb", { configurable: true, value: usb });
+  Object.defineProperty(navigator, "platform", { configurable: true, value: platform });
+  try {
+    const target = await chooseDevice("usb");
+    const connection = connect(target, () => {}, "0.4.6");
+    if (failedRead !== undefined || unplug) {
+      await expect(connection).rejects.toBe(transferError);
+    } else {
+      const connected = await connection;
+      expect(connected.firmwareVersion).toBe(version);
+      expect(connected.sampleRate).toBe(legacy ? 48000 : 16000);
+      expect(connected.channels).toBe(legacy ? 1 : 2);
+      expect(connected.supportsChannels).toBe(!legacy);
+      expect(connected.micMode).toBeUndefined();
+      if (!legacy) {
+        expect(connected.hid?.transports).toEqual(["usb"]);
+        failHidRead = true;
+        await expect(connected.hid!.read()).rejects.toBe(transferError);
+      }
+      await connected.close();
+    }
+    expect(writes).not.toContain(0x43);
+  } finally {
+    usb.dispatchEvent(Object.assign(new Event("disconnect"), { device }));
+    Reflect.deleteProperty(navigator, "usb");
+    Reflect.deleteProperty(navigator, "platform");
+  }
+});
